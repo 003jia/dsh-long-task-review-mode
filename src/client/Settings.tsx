@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Button, StateDot, type StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import { Button, SegmentedControl, StateDot, type StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsRuntime, PropsLocale, InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ReviewerSettings } from '../reviewer-wire.ts'
 import type { Key } from './locales.ts'
 import type { LoopSettings } from '../wire.ts'
 import { currentPreset, presets } from './presets.ts'
 import { SettingsEditor } from './settings-editor.ts'
+import { signalKeys } from './signal-labels.ts'
 import { Choice, Edit, Feedback, Toggle } from './SettingField.tsx'
 import css from './LongTask.module.css'
 
@@ -38,6 +39,19 @@ const loopFields = [
   ['layaReviewStallRounds', 0, 100, 1],
 ] as const
 
+const disciplineMainFields = [
+  ['disciplineCallLimit', 0, 10000, 1, 50],
+  ['disciplineTurnTokens', 0, 1000000000, 1, 5000000],
+  ['disciplineContextWarn', 0, 10000000, 1, 150000],
+] as const
+
+const disciplineAdvFields = [
+  ['disciplineMinRounds', 1, 100, 1, 3],
+  ['disciplineReviewAt', 0, 100000, 1, 100],
+  ['disciplineSessionStop', 0, 100000, 1, 200],
+  ['disciplineStopAfter', 0, 20, 1, 2],
+] as const
+
 function serviceDot(phase: string): StateDotState {
   if (phase === 'ready') return 'done'
   if (phase === 'connecting' || phase === 'checking') return 'ongoing'
@@ -49,6 +63,8 @@ function serviceDot(phase: string): StateDotState {
 export function Settings({ editor, t }: Props) {
   useSyncExternalStore(editor.subscribe, editor.version)
   useEffect(() => { void editor.open() }, [editor])
+  const signalTabs = useId()
+  const disciplineTabs = useId()
   const presetRevision = useRef(0)
   const revision = presetRevision.current
   const [testing, setTesting] = useState(false)
@@ -139,6 +155,35 @@ export function Settings({ editor, t }: Props) {
           value={policy.value.independentReview}
           change={v => policy.change({ independentReview: v }, 'independentReview')}
         />
+        <div className={css.control}>
+          <div className={css.segmentedRow}>
+            <span>{t('reviewerSignals')}</span>
+            <SegmentedControl id={signalTabs} label={t('reviewerSignals')} value={policy.value.reviewerSignals}
+              options={[{value:'off',label:t('signalOff')},{value:'observe',label:t('signalObserve')},{value:'gate',label:t('signalGate')}]}
+              onChange={reviewerSignals => policy.change({reviewerSignals}, 'reviewerSignals')} />
+          </div>
+          {(['off','observe','gate'] as const).map(mode => (
+            <div key={mode} id={`${signalTabs}-${mode}-panel`} role="tabpanel" aria-labelledby={`${signalTabs}-${mode}`} hidden={mode !== policy.value.reviewerSignals}>
+              {mode === 'observe' && <p className={css.muted}>{t('signalObserveHint')}</p>}
+              {mode === 'gate' && policy.value.reviewerSignals === 'gate' && <>
+                <p className={css.muted}>{t('signalGateHint')}</p>
+                {signalKeys.map(key => {
+                  const name = key.slice('signal_'.length)
+                  const value = policy.value.reviewerSignalGates[name]
+                  return <Edit key={key} name={key} group={policy} t={t} type="number" required={false} min={0} max={100} step="any"
+                    value={value === undefined ? '' : Number((100 * value).toFixed(8))}
+                    change={text => {
+                      const gates = {...policy.value.reviewerSignalGates}
+                      if (!text.trim()) delete gates[name]
+                      else gates[name] = Number(text) / 100
+                      policy.change({reviewerSignalGates:gates}, key)
+                    }} />
+                })}
+              </>}
+            </div>
+          ))}
+          <Feedback group={policy} name="reviewerSignals" t={t} />
+        </div>
         <Choice
           name="nonCodingMode"
           t={t}
@@ -511,6 +556,105 @@ export function Settings({ editor, t }: Props) {
           value={loop.value.confirmPlan}
           change={v => loop.change({ confirmPlan: v }, 'confirmPlan')}
         />
+
+        <div className={css.subGroup}>
+          <h4>{t('disciplineTitle')}</h4>
+          <p className={css.muted}>{t('disciplineHint')}</p>
+          <div className={css.control}>
+            <div className={css.segmentedRow}>
+              <span>{t('disciplineMode')}</span>
+              <SegmentedControl
+                id={disciplineTabs}
+                label={t('disciplineMode')}
+                value={loop.value.disciplineMode ?? 'guard'}
+                options={[
+                  { value: 'guard', label: t('disciplineModeGuard') },
+                  { value: 'advisory', label: t('disciplineModeAdvisory') },
+                  { value: 'observe', label: t('disciplineModeObserve') },
+                  { value: 'off', label: t('disciplineModeOff') },
+                ]}
+                onChange={disciplineMode => loop.change({ disciplineMode }, 'disciplineMode')}
+              />
+            </div>
+            <p className={css.muted}>
+              {t(
+                (loop.value.disciplineMode ?? 'guard') === 'guard'
+                  ? 'disciplineModeGuardHint'
+                  : (loop.value.disciplineMode ?? 'guard') === 'advisory'
+                    ? 'disciplineModeAdvisoryHint'
+                    : (loop.value.disciplineMode ?? 'guard') === 'observe'
+                      ? 'disciplineModeObserveHint'
+                      : 'disciplineModeOffHint',
+              )}
+            </p>
+            <Feedback group={loop} name="disciplineMode" t={t} />
+          </div>
+          {(loop.value.disciplineMode ?? 'guard') !== 'off' && (
+            <>
+              <Choice
+                name="disciplineScope"
+                t={t}
+                group={loop}
+                value={loop.value.disciplineScope ?? 'all'}
+                options={[
+                  ['all', t('disciplineScopeAll')],
+                  ['ordinary', t('disciplineScopeOrdinary')],
+                ]}
+                change={disciplineScope => loop.change({ disciplineScope }, 'disciplineScope')}
+              />
+              <Toggle
+                name="disciplineReplyStats"
+                t={t}
+                group={loop}
+                value={loop.value.disciplineReplyStats ?? true}
+                change={v => loop.change({ disciplineReplyStats: v }, 'disciplineReplyStats')}
+              />
+              {((loop.value.disciplineMode ?? 'guard') === 'guard' || (loop.value.disciplineMode ?? 'guard') === 'advisory') && (
+                <>
+                  <Toggle
+                    name="disciplineReadMemory"
+                    t={t}
+                    group={loop}
+                    value={loop.value.disciplineReadMemory ?? true}
+                    change={v => loop.change({ disciplineReadMemory: v }, 'disciplineReadMemory')}
+                  />
+                  {disciplineMainFields.map(([name, min, max, step, fallback]) => (
+                    <Edit
+                      key={name}
+                      name={name}
+                      t={t}
+                      group={loop}
+                      type="number"
+                      min={min}
+                      max={max}
+                      step={step}
+                      value={loop.value[name] ?? fallback}
+                      change={v => editParameter({ [name]: Number(v) }, name)}
+                    />
+                  ))}
+                  <details>
+                    <summary>{t('disciplineAdvanced')}</summary>
+                    {disciplineAdvFields.map(([name, min, max, step, fallback]) => (
+                      <Edit
+                        key={name}
+                        name={name}
+                        t={t}
+                        group={loop}
+                        type="number"
+                        min={min}
+                        max={max}
+                        step={step}
+                        value={loop.value[name] ?? fallback}
+                        change={v => editParameter({ [name]: Number(v) }, name)}
+                      />
+                    ))}
+                  </details>
+                </>
+              )}
+            </>
+          )}
+        </div>
+
         <details>
           <summary>{t('loopAdvanced')}</summary>
           {loopFields.map(([name, min, max, step]) => (

@@ -42,7 +42,7 @@ function actionFor(name: string, raw: string): StepAction | undefined {
 export function registerStepUpdates(ctx: Context): void {
   ctx.systemPrompt.context({
     name: 'long-task-step-updates', order: 410, required: true,
-    text: ({ agent }) => agent && !agent.session.header.delegationDepth && ctx.longTasks.active(agent) ? guidance : '',
+    text: ({ agent }) => agent && !agent.session.header.delegationDepth && ctx.longTasks.toolVisible(agent) ? guidance : '',
   })
 
   const pending = new WeakMap<Session, { jobId: string; calls: Set<string>; update: StepUpdate }>()

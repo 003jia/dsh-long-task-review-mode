@@ -1,4 +1,5 @@
 /** Snapshot a Git worktree through the session filesystem. Git object storage is not a deliverable. */
+import {cachedDigest, rememberDigest, type FileDigests} from './file-digests.ts'
 import {createHash} from 'node:crypto'
 import type {FileSystem, FsDirEntry, FsInfo, FsTarget} from '@deepseek-ai/dsh-fs'
 
@@ -8,7 +9,7 @@ export interface RepositoryBudget { bytes: number; entries: number }
 
 /** One digest covers worktree contents, HEAD, and logical branch and tag references. */
 export async function repositorySnapshot(fs: FileSystem, workspace: FsTarget, repo: FsTarget, entries: FsDirEntry[],
-  signal: AbortSignal, budget: RepositoryBudget): Promise<{hash: string; bytes: number}> {
+  signal: AbortSignal, budget: RepositoryBudget, cache?: FileDigests): Promise<{hash: string; bytes: number}> {
   let worktreeBytes = 0
   const scope = fs.processPath(repo)
   const overBudget = () => new Error(`仓库交付路径 ${scope} 超过完整校验预算，请在 affectedPaths 声明本项的具体交付文件。`)
@@ -25,7 +26,16 @@ export async function repositorySnapshot(fs: FileSystem, workspace: FsTarget, re
     if ((await fs.stat(target, signal))?.version !== before.version) throw new Error(`交付物在检查时变化：${fs.processPath(target)}`)
   }
   async function fileDigest(target: FsTarget, info: Pick<FsInfo, 'size' | 'version'>, worktree = true) {
-    const digest = createHash('sha256'), remaining = maxBytes - budget.bytes
+    const remaining = maxBytes - budget.bytes, key = fs.processPath(target)
+    const cached = cachedDigest(cache, key, info.version)
+    if (cached) {
+      if (cached.bytes > remaining) throw overBudget()
+      await stable(target, info)
+      budget.bytes += cached.bytes
+      if (worktree) worktreeBytes += cached.bytes
+      return cached.hash
+    }
+    const digest = createHash('sha256')
     if (info.size !== undefined && info.size > remaining) throw overBudget()
     let length = 0
     if (info.size !== undefined && info.size > chunkSize && typeof fs.readByteRange === 'function') {
@@ -46,7 +56,9 @@ export async function repositorySnapshot(fs: FileSystem, workspace: FsTarget, re
     await stable(target, info)
     budget.bytes += length
     if (worktree) worktreeBytes += length
-    return digest.digest('hex')
+    const hash = digest.digest('hex')
+    rememberDigest(cache, key, info.version, hash, length)
+    return hash
   }
   async function metadata(base: FsTarget, name: string, limit = 4096): Promise<string | undefined> {
     const target = await resolveInside(base, name)

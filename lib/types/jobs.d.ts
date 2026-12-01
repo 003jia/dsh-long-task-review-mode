@@ -27,7 +27,10 @@ export declare class LongTasks extends TypertRemoteService {
     private masks;
     private turnJobs;
     private verifiedTurn;
+    private readonly priorPending;
     private jobsHandle?;
+    private readonly manifestCaches;
+    private manifestCache;
     private readonly lastWritten;
     private readonly writeCounts;
     private writes;

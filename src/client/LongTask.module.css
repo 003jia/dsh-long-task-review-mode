@@ -12,9 +12,11 @@
   display: inline-flex;
   align-items: stretch;
   min-width: 0;
+  min-height: 28px;
   border: 0.5px solid var(--dsw-alias-border-l1);
-  border-radius: var(--dsw-radius-sm, 6px);
-  background: var(--dsw-alias-bg-base);
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
+  transition: border-color 140ms ease, background-color 140ms ease;
 }
 
 .capsuleMain,
@@ -123,9 +125,9 @@
 }
 
 .settings {
-  max-width: 720px;
+  max-width: 760px;
   min-width: 0;
-  font: 13px/20px system-ui, sans-serif;
+  font: 13px/20px var(--dsw-font-family, system-ui, sans-serif);
   color: var(--dsw-alias-label-primary);
 }
 
@@ -133,13 +135,23 @@
 .controlSelect,
 .modalTextarea {
   box-sizing: border-box;
+  min-height: 32px;
   font: inherit;
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-bg-base);
-  border: 0.5px solid var(--dsw-alias-border-l1);
-  border-radius: var(--dsw-radius-sm, 4px);
-  padding: 6px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2, var(--dsw-alias-border-l1));
+  border-radius: var(--dsw-radius-sm, 8px);
+  padding: 5px 10px;
   max-width: 100%;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+@media (hover: hover) {
+  .controlInput:hover:not(:disabled),
+  .controlSelect:hover:not(:disabled),
+  .modalTextarea:hover:not(:disabled) {
+    border-color: var(--dsw-alias-border-l4, var(--dsw-alias-border-l1));
+  }
 }
 
 .controlInput:disabled,
@@ -192,20 +204,45 @@
 }
 
 .group {
-  margin: 24px 0;
-  padding-bottom: 24px;
-  border-bottom: 0.5px solid var(--dsw-alias-border-l1);
+  margin: 16px 0;
+  padding: 18px 20px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l1));
+  border-radius: var(--dsw-radius-md, 10px);
+  background: var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-1, transparent));
 }
 
 .group:last-child {
-  border-bottom: 0;
+  margin-bottom: 24px;
 }
 
 .group h3 {
-  font-size: 16px;
-  line-height: 24px;
+  font-size: 15px;
+  line-height: 22px;
   font-weight: 500;
   margin: 0 0 8px;
+}
+
+.subGroup {
+  margin: 18px 0;
+  padding: 14px 16px;
+  border: 0.5px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-md, 10px);
+  background: var(--dsw-alias-bg-layer-2, transparent);
+}
+
+.subGroup h4 {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  margin: 0 0 6px;
+}
+
+.segmentedRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
 }
 
 .warningBanner {

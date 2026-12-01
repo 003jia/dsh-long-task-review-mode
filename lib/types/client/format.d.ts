@@ -1,5 +1,7 @@
 import type { LoopFlow } from '../panel/types.ts';
 import type { BudgetLimits, JobState } from '../wire.ts';
+/** Live calls in the current step are pending, not unresolved actions from a stopped run. */
+export declare function hasUncertainActions(job: JobState, flow: LoopFlow | undefined): boolean;
 /** Tick once per second only while a live timer is needed; zero overhead while idle. */
 export declare function useLiveNow(enabled: boolean): number;
 /** Effective elapsed milliseconds including the currently active run segment. */
@@ -34,6 +36,8 @@ export interface ReportLabels {
     changesHeading: string;
     reasonHeading: string;
     pathsLabel: string;
+    signalHeading?: string;
+    signalName?: (name: string) => string;
 }
 /** Build a localized Markdown acceptance report for the current job. */
 export declare function buildAcceptanceReport(job: JobState, phaseText: string, reviewerText: string, now: number, labels: ReportLabels, flow?: LoopFlow): string;

@@ -1,9 +1,41 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {expandAffected, fingerprint, reopen, displayedItems} from '../src/loop/task-state.ts'
+import {expandAffected, fingerprint, reopen, displayedItems, DIMENSION_FLOOR, passes,
+  progressKey, slimItems, reviewEvidence} from '../src/loop/task-state.ts'
 
 const task = (id, dependsOn = [], extra = {}) => ({id, title: id, requirement: `Do ${id}`, status: 'pending', result: '', evidenceIds: [], dependsOn, affectedPaths: [`${id}.txt`], critical: true, ...extra})
 const state = tasks => ({tasks, assessments: {}, receipts: {}, threshold: 70})
+
+test('gates are frozen per job and evaluated on reuse without changing the fingerprint', () => {
+  const score = {rate: 0.8, dimensions: [], criticalSatisfied: true, signals: [{name:'consistency',source:'laya',rate:0.2,confidence:null}]}
+  assert.equal(passes(score, 70, true), true)
+  assert.equal(passes(score, 70, true, DIMENSION_FLOOR, {consistency:0.5}), false)
+  assert.equal(passes({...score, signals:undefined}, 70, true, DIMENSION_FLOOR, {consistency:0.5}), true)
+  const t = task('T1'), old = {...t, fingerprint:fingerprint(t, {}), score, passed:true}
+  assert.equal(displayedItems({...state([t]), signalGates:{consistency:0.5}, assessments:{T1:old}}, 70)[0].passed, false)
+})
+
+test('actual tool receipts change the stall key, and an identical idle stop leaves it unchanged', () => {
+  const base = {stage:'tasks', fingerprints:['a','b'], lastReceipt:40}
+  assert.equal(progressKey(base), progressKey({...base}))
+  assert.notEqual(progressKey(base), progressKey({...base,lastReceipt:41}))
+  assert.notEqual(progressKey(base), progressKey({...base,fingerprints:['b','a']}))
+  assert.notEqual(progressKey({...base,stage:'overall',candidate:'x'}), progressKey({...base,stage:'overall',candidate:'y'}))
+})
+
+test('each review event contains raw scores and citations only for rows it just assessed', () => {
+  const item = (id, evidenceIds) => ({...task(id, [], {evidenceIds}), score:{rate:0.8,json:'{"raw":true}'}})
+  const items = [item('T1',['7']),item('T2',['9','7']),{...item('T3',[]),score:null}]
+  const [first, second, third] = slimItems(items, ['T2'])
+  assert.equal(first.score.json, '')
+  assert.equal(first.score.rate, 0.8)
+  assert.equal(second.score.json, '{"raw":true}')
+  assert.equal(third.score, null)
+  assert.equal(items[0].score.json, '{"raw":true}')
+  assert.deepEqual(reviewEvidence(items, {7:'a',9:'b'}, ['T2']), ['[9] b','[7] a'])
+  assert.deepEqual(reviewEvidence(items, {7:'a',9:'b'}, []), [])
+  assert.deepEqual(slimItems(items, []).map(row => row.score?.json ?? null), ['', '', null])
+})
 
 test('revalidation reopens only the explicitly named items', () => {
   const tasks = [task('T1'), task('T2', ['T1']), task('T3', ['T2']), task('T4')]

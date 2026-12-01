@@ -12,6 +12,7 @@ import {reportPath} from './report-path.mjs'
 const {defineTool}=await import(formalRequire.resolve('@deepseek-ai/dsh-tools'))
 const {Context}=await import(formalRequire.resolve('@deepseek-ai/cordis'))
 const {mountRootInclude,readProfilePatches}=await import(formalRequire.resolve('@deepseek-ai/dsh-app-boot'))
+const {appendPluginRecord}=await import(formalRequire.resolve('@deepseek-ai/dsh-session'))
 const {Peer}=await import(formalRequire.resolve('@deepseek-ai/dsh-client-connection'))
 const {LlmAdapter,ToolCallId,createUserMessage}=await import(formalRequire.resolve('@deepseek-ai/dsh-llm'))
 const load=async name=>{const m=await import(formalRequire.resolve('@deepseek-ai/'+name));return m.default??m.FileSettingsProvider??m}
@@ -103,6 +104,10 @@ try{
  assert.equal(ctx.claudeCompletionReviews.instructionFor(a,[]),null);await deny({planPath:'plan.md'});assert.equal(evaluations,0)
  const peer=new Peer(ctx,{principal:{kind:'owner'}})
  const remote=await ctx.typertGateway.invoke({peer,namespace:'longTasks',method:'request',args:{request:{op:'long',sessionId:a.id}}});assert.equal(remote.job.phase,'active')
+ assert.equal(remote.job.evidenceFormat,2)
+ assert.equal(remote.job.signalMode,'off')
+ assert.deepEqual(remote.job.signalGates,{})
+ assert.ok(!ctx.tools.schemas(a).some(tool=>tool.name==='laya_tasks'))
  await assert.rejects(()=>ctx.typertGateway.invoke({peer,namespace:'longTasks',method:'request',args:{request:{op:'long',sessionId:a.id,extra:true}}}))
  checks.push('Real Loader and strict Gateway mode dispatch; ordinary chat skips routing and grading')
  // User enabled mode after creating the session, before entering the long-task requirement.
@@ -154,6 +159,29 @@ try{
  const surface=a.session.surface;await ctx.compaction.compactRegion(surface.nodes[0],surface.nodes.at(-1),a,AbortSignal.timeout(5000))
  user(a,2,'继续');let resumed=await run({});assert.equal(resumed.currentTaskId,'T08');assert.equal(service.state(a.session).jobId,jobId);assert.equal(JSON.stringify(resumed.tasks.slice(0,7)),originals);assert.equal(evaluations,7)
  checks.push('Actual compaction plus new turn continue T08 with same jobId and no regrading of T01–T07')
+ const reviewState=ctx.sessionProjections.stateOf(a.session,'claudeCompletionReview')
+ const seventh=reviewState.reviews.findLast(review=>review.items?.some(item=>item.id==='T07'&&!item.reused&&item.score))
+ assert.ok(seventh)
+ assert.ok(seventh.items.find(item=>item.id==='T01').score.json==='')
+ assert.ok(seventh.items.find(item=>item.id==='T07').score.json)
+ const fs=ctx.fs, readBytes=fs.readBytes
+ let byteReads=0
+ fs.readBytes=async function(...args){byteReads++;return readBytes.apply(this,args)}
+ try {
+   await service.verifyChanges(a,AbortSignal.timeout(5000))
+   const readsAfterFirst=byteReads
+   await service.verifyChanges(a,AbortSignal.timeout(5000))
+   assert.equal(byteReads,readsAfterFirst,'unchanged provider version reuses the manifest hash')
+   const originalBytes=readFileSync(join(root,'artifact2.txt'))
+   writeFileSync(join(root,'artifact2.txt'),'changed after previous version token')
+   await service.verifyChanges(a,AbortSignal.timeout(5000))
+   assert.ok(byteReads>readsAfterFirst,'changed version must reread file bytes')
+   assert.deepEqual(service.state(a.session).changes.map(row=>row.taskId),['T02'])
+   writeFileSync(join(root,'artifact2.txt'),originalBytes)
+   await service.verifyChanges(a,AbortSignal.timeout(5000))
+   assert.deepEqual(service.state(a.session).changes,[])
+ }finally{fs.readBytes=readBytes}
+ checks.push('Stable filesystem versions reuse hashes; changed bytes trigger a fresh read and targeted invalidation')
  const b=await owner('ordinary-b');user(b,0,'Hello');assert.equal(service.state(b.session).mode,'ordinary');assert.equal(ctx.claudeCompletionReviews.instructionFor(b,[]),null);active=a
  await service.request({op:'ordinary',sessionId:a.id});assert.equal(service.state(a.session).phase,'paused');assert.equal(ctx.claudeCompletionReviews.instructionFor(a,[]),null)
  await service.request({op:'resume',sessionId:a.id});assert.equal(service.state(a.session).jobId,jobId);assert.equal((await run({})).currentTaskId,'T08')
@@ -209,8 +237,8 @@ try{
  item.affectedPaths=['missing.txt'];await assert.rejects(()=>service.prepare(c,item,AbortSignal.timeout(5000)))
  writeFileSync(join(root,'large.bin'),Buffer.alloc(17*1024*1024));item.affectedPaths=['large.bin'];await assert.rejects(()=>service.prepare(c,item,AbortSignal.timeout(5000)))
  checks.push('Binary bytes and directory additions are tracked; missing files, out-of-root links and oversized artifacts fail closed')
- // Exercise a whole-repository deliverable that contains a large Git object pack.
- const repo=join(root,'sample-project')
+ // The SmartFav plan declared a whole Git checkout for its baseline, with a 53 MB object pack.
+ const repo=join(root,'SmartFav-main')
  mkdirSync(repo)
  const git=(...args)=>execFileSync('git',args,{cwd:repo,stdio:'pipe'})
  git('init','-q')
@@ -224,7 +252,7 @@ try{
  writeFileSync(report,'');truncateSync(report,17*1024*1024)
  mkdirSync(join(repo,'docs'))
  for(let i=0;i<520;i++)writeFileSync(join(repo,'docs',String(i)),'verified')
- item.affectedPaths=['sample-project/']
+ item.affectedPaths=['SmartFav-main/']
  const snapshotRepo=()=>service.prepare(c,item,AbortSignal.timeout(20000))
  const clean=await snapshotRepo()
  assert.equal(clean.files.length,1,'a repository snapshot must fit in a durable acceptance record')
@@ -415,6 +443,52 @@ try{
  assert.equal(evaluations,jEvals,'a failing deterministic check must not consume a model assessment')
  assert.equal(service.state(j.session).acceptances.length,0);assert.equal(service.state(j.session).noProgress,1);assert.match(ctx.sessionProjections.stateOf(j.session,'claudeCompletionReview').reviews.at(-1).items[0].reason,/Deterministic check failed/)
  checks.push('A failing plan.md check blocks acceptance without calling the reviewer')
+ // Signal policies are frozen per job and observations never enter primary-model feedback.
+ const previousEvaluate=internal.evaluateCompletion
+ try {
+   for(const mode of ['gate','observe']){
+     await service.request({op:'saveReviewPolicy',reviewerSignals:mode,reviewerSignalGates:{consistency:.5}})
+     const ownerWithSignals=await owner('signals-'+mode)
+     await service.request({op:'long',sessionId:ownerWithSignals.id})
+     const fixed=service.state(ownerWithSignals.session)
+     assert.equal(fixed.signalMode,mode)
+     assert.deepEqual(fixed.signalGates,mode==='gate'?{consistency:.5}:{})
+     await service.request({op:'saveReviewPolicy',reviewerSignals:'off',reviewerSignalGates:{}})
+     assert.equal(service.state(ownerWithSignals.session).signalMode,mode)
+     assert.deepEqual((await service.request({op:'settings'})).settings.reviewerSignalGates,{},'cleared gates persist')
+     user(ownerWithSignals,0,'Create and verify the single declared fixture.')
+     writeFileSync(join(root,'plan.md'),'\x60\x60\x60json\n'+JSON.stringify(plan(1))+'\n\x60\x60\x60\n')
+     await run({planPath:'plan.md'})
+     internal.evaluateCompletion=async request=>{
+       assert.equal(request.signals,mode)
+       return {...score(),signals:[{name:'consistency',source:'laya',rate:.2,confidence:.8}]}
+     }
+     const executed=await tools('fixture_execute',{i:1})
+     const response=await run({taskUpdate:{id:'T01',status:'completed',result:'Delivered artifact 1',evidenceIds:[String(executed.event.seq)]}})
+     assert.equal(service.state(ownerWithSignals.session).acceptances.length,mode==='observe'?1:0)
+     const stored=ctx.sessionProjections.stateOf(ownerWithSignals.session,'claudeCompletionReview').reviews.at(-1)
+     assert.equal(stored.items[0].score.signals.find(s=>s.name==='consistency').rate,.2)
+     if(mode==='observe') assert.ok(!JSON.stringify(response).includes('consistency'),'observation signal stays out of primary-model feedback')
+     else {
+       assert.match(stored.items[0].reason,/contradiction/i)
+       internal.evaluateCompletion=async()=>score()
+       await assert.rejects(service.evaluate(ownerWithSignals,{requirement:'Verify fixture',output:'Delivered',evidence:[]},AbortSignal.timeout(5000)),/did not answer gated signal/)
+     }
+   }
+   const legacyOwner=await owner('signals-legacy')
+   await service.request({op:'long',sessionId:legacyOwner.id})
+   const oldJob={...service.state(legacyOwner.session),jobId:'legacy-imported'}
+   delete oldJob.evidenceFormat;delete oldJob.signalMode;delete oldJob.signalGates
+   appendPluginRecord(legacyOwner.session,'plugin:long-task/state',oldJob)
+   assert.equal(service.state(legacyOwner.session).evidenceFormat,1)
+   assert.equal(service.state(legacyOwner.session).signalMode,'off')
+   assert.deepEqual(service.state(legacyOwner.session).signalGates,{})
+   assert.equal(ctx.sessionProjections.stateOf(legacyOwner.session,'claudeCompletionReview').evidenceFormat,1)
+ }finally{
+   internal.evaluateCompletion=previousEvaluate
+   await service.request({op:'saveReviewPolicy',reviewerSignals:'off',reviewerSignalGates:{}})
+ }
+ checks.push('New jobs freeze signal policy; gate blocks contradictions and missing answers; observation is display-only; old snapshots default to format 1/off')
  // Per-job budgets: the creation snapshot survives later global saves; extend adds headroom; the 80% warning latches once.
  const g=await owner('budget-g');await service.request({op:'long',sessionId:g.id})
  assert.equal(service.state(g.session).budget.limits.toolCalls,2200)

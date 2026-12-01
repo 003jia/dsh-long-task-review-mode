@@ -1,5 +1,6 @@
 /** Deterministic checks declared in plan.md; a failure gates acceptance before any model review. */
 import {execFile} from 'node:child_process'
+import {excerpt} from './output-excerpt.ts'
 
 export interface CheckResult{command:string;exitCode:number|null;output:string;timedOut:boolean;denied?:string}
 
@@ -38,16 +39,17 @@ export function checkEnvironment():Record<string,string>{
  return env
 }
 
-function bounded(output:string):string{
+export function checkOutput(output:string,format:1|2):string{
+ if(format===2)return excerpt(output,CHECK_OUTPUT_LIMIT)
  return output.slice(0,CHECK_OUTPUT_LIMIT)+(output.length>CHECK_OUTPUT_LIMIT?'\n[output truncated]':'')
 }
 
 /** Direct fallback used only when the deployment composes no shell executor. */
-export const directCheckRunner:CheckRunner=(command,cwd,signal)=>new Promise(resolve=>{
+export const directCheckRunner=(command:string,cwd:string,signal:AbortSignal,format:1|2=2):Promise<CheckResult>=>new Promise(resolve=>{
  execFile('sh',['-c',command],{cwd,timeout:TIMEOUT_MS,maxBuffer:1024*1024,env:checkEnvironment(),signal},(error,stdout,stderr)=>{
   const timedOut=error!==null&&error.killed===true
   const exitCode=error===null?0:typeof error.code==='number'?error.code:null
-  resolve({command,exitCode,output:bounded(stdout+stderr),timedOut})
+  resolve({command,exitCode,output:checkOutput(stdout+stderr,format),timedOut})
  })
 })
 

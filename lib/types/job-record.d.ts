@@ -1,7 +1,14 @@
 import { z } from 'zod';
 import { type SessionEvent } from '@deepseek-ai/dsh-session';
-import type { JobState } from './wire.ts';
+import { type JobState } from './wire.ts';
 export declare const jobSchema: z.ZodObject<{
+    evidenceFormat: z.ZodDefault<z.ZodUnion<readonly [z.ZodLiteral<1>, z.ZodLiteral<2>]>>;
+    signalMode: z.ZodDefault<z.ZodEnum<{
+        off: "off";
+        observe: "observe";
+        gate: "gate";
+    }>>;
+    signalGates: z.ZodDefault<z.ZodRecord<z.ZodString, z.ZodNumber>>;
     route: z.ZodDefault<z.ZodEnum<{
         pending: "pending";
         coding: "coding";
@@ -83,6 +90,7 @@ export declare const jobSchema: z.ZodObject<{
         result: z.ZodString;
         evidenceIds: z.ZodArray<z.ZodString>;
         score: z.ZodNumber;
+        signals: z.ZodOptional<z.ZodArray<z.ZodType<import("./reviewer-signals.ts").ReviewSignal, unknown, z.core.$ZodTypeInternals<import("./reviewer-signals.ts").ReviewSignal, unknown>>>>;
         paths: z.ZodArray<z.ZodString>;
         files: z.ZodArray<z.ZodObject<{
             path: z.ZodString;

@@ -1,7 +1,22 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {reviewerSelectionSchema, reviewerSettingsSchema} from '../src/reviewer-wire.ts'
-import {parseSubagentVerdict} from '../src/subagent-review.ts'
+import {parseSubagentVerdict, subagentReviewPrompt} from '../src/subagent-review.ts'
+import {PLAN_TOOL_ALLOW} from '../src/plan-tools.ts'
+import {apply as applyPlanGuard} from '../src/plan-guard.ts'
+
+test('the planning guard restricts only registered global inspection tools', () => {
+  let restricted
+  applyPlanGuard({tools:{schemas:() => [{name:'read'},{name:'ls'},{name:'write'}], restrict: scope => {restricted = scope}}})
+  assert.deepEqual(restricted, {allow:['read','ls']})
+})
+
+test('all inspection tools named in the read-only reviewer prompt are available to the child', () => {
+  const prompt = subagentReviewPrompt({requirement: 'verify', output: 'ok', evidence: []})
+  const tools = /READ-ONLY: you may use (.*?) to verify/.exec(prompt)[1].split(/,\s*| and /)
+  assert.deepEqual(tools, ['read','glob','grep','ls','read_image'])
+  for (const tool of tools) assert.ok(PLAN_TOOL_ALLOW.includes(tool), tool)
+})
 
 const legacySettings = {
   backend: 'laya', endpoint: 'https://api.typesafe.ai/v1/systemone', model: 'jev-latest',

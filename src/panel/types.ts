@@ -1,4 +1,5 @@
 /** JSON projection shared by the host observer and its browser panel. */
+import type { ReviewSignal } from '../reviewer-signals.ts'
 import type {} from '@deepseek-ai/dsh-session-projection/types'
 
 /** Observable execution phases; model internals are not inferred. */
@@ -18,7 +19,7 @@ export interface LoopTaskReview extends LoopTask {
   passed: boolean
   reason: string
   reused: boolean
-  score: { rate: number; gap?: 'missing' | 'partial' | 'evidence' | 'constraints' | 'defect' | 'none' | undefined } | null
+  score: { rate: number; signals?: ReviewSignal[] | undefined; gap?: 'missing' | 'partial' | 'evidence' | 'constraints' | 'defect' | 'none' | undefined } | null
 }
 
 /** One dispatched tool, paired with its durable result. */
@@ -60,6 +61,7 @@ export interface LoopReview {
     rate: number
     confidence: number | null
     elapsedMs: number
+    signals?: ReviewSignal[] | undefined
     dimensions: { name: 'coverage' | 'constraints' | 'evidence'; rate: number }[]
   } | null
 }

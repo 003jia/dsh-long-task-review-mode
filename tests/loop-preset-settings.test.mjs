@@ -4,10 +4,10 @@ import {createRequire} from 'node:module'
 import {resolve} from 'node:path'
 import test from 'node:test'
 import vm from 'node:vm'
+import {dshSource} from '../scripts/dsh-source.mjs'
 import {presets} from '../src/client/presets.ts'
 
-if (!process.env.DSH_SOURCE) throw new Error('Set DSH_SOURCE to a built DSH source workspace for the desktop UI tests')
-const require = createRequire(resolve(process.env.DSH_SOURCE, 'packages/client/web/package.json'))
+const require = createRequire(resolve(dshSource, 'packages/client/web/package.json'))
 
 async function fixture(t) {
   const {JSDOM} = require('jsdom')
@@ -18,8 +18,14 @@ async function fixture(t) {
   const {render, fireEvent, waitFor, cleanup, act} = require('@testing-library/react')
   t.after(() => { cleanup(); dom.window.close(); delete globalThis.window; delete globalThis.document })
   let client, Settings, inject, dictionary, stepDefinition, StepRow, stepCopy
+  dom.window.__ModuleLoader__ = {load(value) {client = value.factory(require)}}
   vm.runInNewContext(readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8'), {
-    window:{__ModuleLoader__:{load(value) {client = value.factory(require)}}}, setTimeout, clearTimeout,
+    window:dom.window, document:dom.window.document, navigator:dom.window.navigator,
+    HTMLElement:dom.window.HTMLElement, HTMLButtonElement:dom.window.HTMLButtonElement,
+    HTMLInputElement:dom.window.HTMLInputElement, Element:dom.window.Element, Node:dom.window.Node,
+    MutationObserver:dom.window.MutationObserver, getComputedStyle:dom.window.getComputedStyle.bind(dom.window),
+    requestAnimationFrame:cb=>setTimeout(cb,0), cancelAnimationFrame:clearTimeout,
+    queueMicrotask,setTimeout,clearTimeout,setInterval,clearInterval,
   })
   const f = {
     loop:{...presets[1].values,scope:'all',confirmPlan:false,deferMcpTools:true,layaReviewMaxRepairs:0,layaReviewTimeoutMs:5000,layaReviewStallRounds:0},
@@ -81,6 +87,19 @@ async function fixture(t) {
   const renderStep = (node, language) => render(React.createElement(StepRow, {node,t:key=>stepCopy[language][key]}))
   return {f,open,label,edit,blur,button,groupOf,waitFor,fireEvent,act,view:()=>view,stepDefinition,renderStep}
 }
+
+test('review signal modes persist and an empty percentage removes its gate', async t => {
+  const {view, f, fireEvent, waitFor, edit, blur} = await fixture(t)
+  fireEvent.click(view().getByRole('tab',{name:'仅观察'}))
+  await waitFor(() => assert.equal(f.writes.at(-1)?.reviewerSignals,'observe'))
+  assert.equal(f.writes.at(-1).op,'saveReviewPolicy')
+  assert.ok(view().getByText('记录并显示，不影响通过'))
+  fireEvent.click(view().getByRole('tab',{name:'参与验收'}))
+  edit('signal_consistency',50); blur('signal_consistency')
+  await waitFor(() => assert.equal(f.settings.reviewerSignalGates.consistency,0.5))
+  edit('signal_consistency',''); blur('signal_consistency')
+  await waitFor(() => assert.deepEqual(f.settings.reviewerSignalGates,{}))
+})
 
 test('a silent tool batch replays as one localized chat row before the tools', async t => {
   const {stepDefinition:d,renderStep} = await fixture(t)

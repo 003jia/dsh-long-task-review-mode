@@ -1,5 +1,6 @@
 /** Shared, strict operator contract. Mode changes never originate from model tools. */
 import { z } from 'zod'
+import type {ReviewSignal} from './reviewer-signals.ts'
 import {reviewerPatchSchema,reviewerSettingsSchema,type ReviewerView,type ReviewerSelection} from './reviewer-wire.ts'
 import type { RemoteResult, TypertRemoteContribution, TypertRemoteNamespace } from '@deepseek-ai/dsh-typert-protocol'
 export const PACKAGE='@deepseek-ai/dsh-long-task'
@@ -10,16 +11,25 @@ export const loopSettingsSchema=z.object({
  turnTokenBudget:z.number().int().min(0).max(1000000000),budgetCompletionRatio:z.number().min(0).max(1),
  budgetDiminishingDelta:z.number().int().min(0).max(1000000000),maxTokensRecoveryLimit:z.number().int().min(0).max(1000),
  planAgentModel:z.string().trim().max(200).nullable(),scope:z.enum(['all','long']),
+ disciplineMode:z.enum(['off','observe','advisory','guard']),disciplineScope:z.enum(['all','ordinary']),
+ disciplineReadMemory:z.boolean(),disciplineReplyStats:z.boolean(),
+ disciplineCallLimit:z.number().int().min(0).max(10000),disciplineTurnTokens:z.number().int().min(0).max(1000000000),
+ disciplineMinRounds:z.number().int().min(1).max(100),disciplineContextWarn:z.number().int().min(0).max(10000000),
+ disciplineReviewAt:z.number().int().min(0).max(100000),disciplineSessionStop:z.number().int().min(0).max(100000),
+ disciplineStopAfter:z.number().int().min(0).max(20),
  layaReviewMaxRepairs:z.number().int().min(0).max(10),layaReviewTimeoutMs:z.number().int().min(1000).max(3600000),
  layaReviewStallRounds:z.number().int().min(0).max(100),
 }).strict()
 export type LoopSettings=z.infer<typeof loopSettingsSchema>
+export const signalModeSchema=z.enum(['off','observe','gate'])
+export type SignalMode=z.infer<typeof signalModeSchema>
+export const signalGatesSchema=z.record(z.string().min(1).max(40),z.number().min(0).max(1))
 export const requestSchema=z.discriminatedUnion('op',[
   z.object({op:z.literal('status'),sessionId:z.string().min(1).max(200)}).strict(),
   z.object({op:z.literal('resumeTurn'),sessionId:z.string().min(1).max(200),jobId:z.string().min(1).max(200)}).strict(),
   z.object({op:z.enum(['long','ordinary','pause','resume','end','new','acknowledge']),sessionId:z.string().min(1).max(200)}).strict(),
   z.object({op:z.literal('settings')}).strict(),
-  z.object({op:z.literal('saveReviewPolicy'),enabled:z.boolean().optional(),nonCodingMode:z.enum(['direct','selfCheck','independent']).optional(),confirmPlan:z.boolean().optional(),reviewerArbitration:z.boolean().optional(),reviewerArbitrationMargin:z.number().min(0).max(20).optional(),autoDelegate:z.boolean().optional(),maxDelegates:z.number().int().min(1).max(8).optional()}).strict(),
+  z.object({op:z.literal('saveReviewPolicy'),enabled:z.boolean().optional(),reviewerSignals:signalModeSchema.optional(),reviewerSignalGates:signalGatesSchema.optional(),nonCodingMode:z.enum(['direct','selfCheck','independent']).optional(),confirmPlan:z.boolean().optional(),reviewerArbitration:z.boolean().optional(),reviewerArbitrationMargin:z.number().min(0).max(20).optional(),autoDelegate:z.boolean().optional(),maxDelegates:z.number().int().min(1).max(8).optional()}).strict(),
  z.object({op:z.literal('supplement'),sessionId:z.string(),text:z.string().trim().min(1).max(4000)}).strict(),
   z.object({op:z.literal('saveReviewer'),reviewer:reviewerSettingsSchema,apiKey:z.string().trim().min(1).max(4096).optional()}).strict(),
   z.object({op:z.literal('patchReviewer'),reviewer:reviewerPatchSchema,apiKey:z.string().trim().min(1).max(4096).optional()}).strict(),
@@ -31,15 +41,15 @@ export const requestSchema=z.discriminatedUnion('op',[
 ])
 export type Request=z.infer<typeof requestSchema>
 export interface FileRecord {path:string;type:'file'|'directory'|'symlink';hash:string;bytes:number}
-export interface Acceptance {jobId:string;taskId:string;at:number;fingerprint:string;result:string;evidenceIds:string[];score:number;paths:string[];files:FileRecord[];manifestVersion?:2}
+export interface Acceptance {signals?:ReviewSignal[] | undefined;jobId:string;taskId:string;at:number;fingerprint:string;result:string;evidenceIds:string[];score:number;paths:string[];files:FileRecord[];manifestVersion?:2}
 /** Budget ceilings captured when a job starts; later global setting changes do not move them. */
 export interface BudgetLimits{toolCalls:number;minutes:number;modelTokens:number;cost:number;assessments:number;noProgress:number}
 /** Per-job budget: creation snapshot plus operator extensions. Null means a legacy job that follows live settings. */
 export interface JobBudget{limits:BudgetLimits;extra:Partial<BudgetLimits>;warned80:boolean}
-export interface JobState {route:'pending'|'coding'|'non_coding';planConfirmed:boolean;planAwaitingConfirmation:boolean;routingReason:string;reviewEnabled:boolean;nonCodingMode:'direct'|'selfCheck'|'independent';reviewerArbitration:boolean;reviewerArbitrationMargin:number;autoDelegate:boolean;maxDelegates:number;inputTurn:number|null;implementation:{planPath:string;analysisScopeHash:string|null;kind?:'pending'|'coding'|'non_coding';feedbackId?:string}|null;reviewer:ReviewerSelection|null;resolvedReviewerModel:string|null;resumeRequested:boolean;mode:'ordinary'|'long';jobId:string|null;cwd:string;phase:'idle'|'active'|'paused'|'blocked'|'done'|'ended';reason:string;startedAt:number;elapsedMs:number;activeSince:number;threshold:number;inputTokens:number;outputTokens:number;usageUnknown:boolean;toolCalls:number;assessments:number;noProgress:number;lastProgress:string;acceptances:Acceptance[];changes:{taskId:string;paths:string[];reason:string}[];revalidating:string[];pendingCalls:string[];history:{jobId:string;phase:string;at:number}[];budget:JobBudget|null}
+export interface JobState {evidenceFormat:1|2;signalMode:SignalMode;signalGates:Record<string,number>;route:'pending'|'coding'|'non_coding';planConfirmed:boolean;planAwaitingConfirmation:boolean;routingReason:string;reviewEnabled:boolean;nonCodingMode:'direct'|'selfCheck'|'independent';reviewerArbitration:boolean;reviewerArbitrationMargin:number;autoDelegate:boolean;maxDelegates:number;inputTurn:number|null;implementation:{planPath:string;analysisScopeHash:string|null;kind?:'pending'|'coding'|'non_coding';feedbackId?:string}|null;reviewer:ReviewerSelection|null;resolvedReviewerModel:string|null;resumeRequested:boolean;mode:'ordinary'|'long';jobId:string|null;cwd:string;phase:'idle'|'active'|'paused'|'blocked'|'done'|'ended';reason:string;startedAt:number;elapsedMs:number;activeSince:number;threshold:number;inputTokens:number;outputTokens:number;usageUnknown:boolean;toolCalls:number;assessments:number;noProgress:number;lastProgress:string;acceptances:Acceptance[];changes:{taskId:string;paths:string[];reason:string}[];revalidating:string[];pendingCalls:string[];history:{jobId:string;phase:string;at:number}[];budget:JobBudget|null}
 /** Incremental job-record envelope; a plain JobState remains a full snapshot. */
 export interface JobDelta {v:2;delta:Partial<JobState>}
-export interface Snapshot {reviewer:ReviewerView;loop:LoopSettings;job:JobState|null;laya:{phase:string;error:string|null};settings:{independentReview:boolean;confirmPlan:boolean;nonCodingMode:'direct'|'selfCheck'|'independent';reviewerArbitration:boolean;reviewerArbitrationMargin:number;autoDelegate:boolean;maxDelegates:number;maxModelTokens:number;maxCost:number;inputPerMillion:number;outputPerMillion:number;threshold:number;noProgressLimit:number;maxToolCalls:number;maxAssessments:number;maxMinutes:number};planPath:string|null;currentTaskId:string|null;tasks:{id:string;title:string;passed:boolean}[]}
+export interface Snapshot {reviewer:ReviewerView;loop:LoopSettings;job:JobState|null;laya:{phase:string;error:string|null};settings:{reviewerSignals:SignalMode;reviewerSignalGates:Record<string,number>;independentReview:boolean;confirmPlan:boolean;nonCodingMode:'direct'|'selfCheck'|'independent';reviewerArbitration:boolean;reviewerArbitrationMargin:number;autoDelegate:boolean;maxDelegates:number;maxModelTokens:number;maxCost:number;inputPerMillion:number;outputPerMillion:number;threshold:number;noProgressLimit:number;maxToolCalls:number;maxAssessments:number;maxMinutes:number};planPath:string|null;currentTaskId:string|null;tasks:{id:string;title:string;passed:boolean}[]}
 export const remoteContribution:TypertRemoteContribution={package:PACKAGE,descriptors:[{
  id:`${PACKAGE}#longTasks/request`,service:'longTasks',namespace:'longTasks',method:'request',invocation:{kind:'direct'},
  parameters:[{name:'request',wire:'request',source:'json',codec:{mode:'strict',typeSymbol:`${PACKAGE}#Request`,create:()=>requestSchema}}],result:{mode:'src-json'},

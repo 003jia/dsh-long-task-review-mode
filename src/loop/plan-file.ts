@@ -1,5 +1,6 @@
 /** Validated, replayable plan.md documents. Runtime progress is kept outside the file. */
 import { createHash } from 'node:crypto'
+import { posix } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import type { LayaTaskItem } from '../laya/types.ts'
@@ -29,6 +30,8 @@ export const boundPlanSchema = z.object({
 export type PlanDocument = z.infer<typeof planDocumentSchema>
 export type BoundPlan = z.infer<typeof boundPlanSchema>
 
+const changeExample = 'Each change is {"revision":2,"reason":"why","affectedTaskIds":["T1"]}.'
+
 /** Example returned to the primary model before it creates the task's own plan.md. */
 export const planTemplate = '# Task plan\n\n```json\n' + JSON.stringify({
   format: 'claude-loop-plan/v1', revision: 1, goal: 'Overall task goal', scope: 'Included scope and constraints',
@@ -36,7 +39,7 @@ export const planTemplate = '# Task plan\n\n```json\n' + JSON.stringify({
     deliverables: ['Expected artifact or behavior'], evidence: ['Actual verification needed'],
     dependsOn: [], affectedPaths: ['path/to/deliverable'], taskType:'execution', critical: true }],
   exceptions: { recoverable: 'Retry or repair the current item and resubmit evidence.',
-    revisePlan: 'Append a revision reason and affected IDs; resync and reassess affected tasks.',
+    revisePlan: 'Append a revision, then resync and reassess affected tasks. ' + changeExample,
     blocked: 'Record the blocker and needed condition; do not claim completion.' }, changes: [],
 }, null, 2) + '\n```\n'
 
@@ -49,7 +52,17 @@ export const planTemplate = '# Task plan\n\n```json\n' + JSON.stringify({
 export function parsePlan(content: string, taskLimit: number, previous?:PlanDocument): PlanDocument {
   const blocks = [...content.matchAll(/^```json\s*\r?\n([\s\S]*?)^```\s*$/gm)]
   if (blocks.length !== 1) throw new Error('plan.md must contain exactly one fenced json block; read loop_tasks for the current planTemplate.')
-  const plan = planDocumentSchema.parse(JSON.parse(blocks[0]![1]!))
+  const parsed = planDocumentSchema.safeParse(JSON.parse(blocks[0]![1]!))
+  if (!parsed.success) {
+    const issues = parsed.error.issues
+    const details = issues.slice(0, 3).map(issue => {
+      const path = issue.path.map((part, i) => typeof part === 'number' ? `[${part}]` : (i ? '.' : '') + String(part)).join('')
+      return (path || 'document') + ': ' + issue.message
+    })
+    const example = issues.some(issue => issue.path[0] === 'changes') ? ' ' + changeExample : ''
+    throw new Error('plan.md is invalid: ' + details.join('; ') + example)
+  }
+  const plan = parsed.data
   if (plan.tasks.length > taskLimit) throw new Error(`plan.md exceeds the configured ${taskLimit} task limit.`)
   const earlier = new Set<string>()
   for (const task of plan.tasks) {
@@ -104,8 +117,8 @@ export function planTasks(plan: PlanDocument, previous: readonly LayaTaskItem[])
 /**
  * Reject a first coding plan that cannot exercise the independent gate. Opinion-only plans
  * can pass without code evidence, and a plan without a critical item has no mandatory veto.
- * Existing accepted plans are checked only when first imported so running jobs keep their history.
- * @param plan - validated plan document from the initial import.
+ * Called on first import and on feedback revisions; existing bound plans replay unchanged.
+ * @param plan - validated plan document being imported.
  */
 export function assertCodingPlan(plan: PlanDocument): void {
   if (!plan.tasks.some(task => task.taskType !== 'opinion')) {
@@ -114,10 +127,26 @@ export function assertCodingPlan(plan: PlanDocument): void {
   if (!plan.tasks.some(task => task.critical)) {
     throw new Error('Mark at least one task critical:true so a mandatory acceptance criterion gates the job.')
   }
+  const owners = new Map<string, {id: string; path: string}>()
   for (const task of plan.tasks) {
     if (task.taskType !== 'opinion' && task.affectedPaths.length === 0) {
       throw new Error(`Execution task ${task.id} must declare affectedPaths.`)
     }
+    const paths = task.affectedPaths.map(path => ({
+      path, normalized: posix.normalize(path).replace(/(.)\/$/, '$1'),
+    }))
+    for (const {path, normalized} of paths) {
+      let child = normalized
+      for (let parent = posix.dirname(child); parent !== child; parent = posix.dirname(child)) {
+        const owner = owners.get(parent)
+        if (owner) {
+          throw new Error(`Task ${owner.id} path "${owner.path}" contains later task ${task.id} path "${path}". Declare the specific files the item changes, or place the broader item last.`)
+        }
+        child = parent
+      }
+    }
+    // Paths within a single task may overlap. Only earlier tasks own an accepted item.
+    for (const {path, normalized} of paths) owners.set(normalized, {id: task.id, path})
   }
 }
 

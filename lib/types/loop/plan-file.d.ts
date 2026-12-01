@@ -98,8 +98,8 @@ export declare function planTasks(plan: PlanDocument, previous: readonly LayaTas
 /**
  * Reject a first coding plan that cannot exercise the independent gate. Opinion-only plans
  * can pass without code evidence, and a plan without a critical item has no mandatory veto.
- * Existing accepted plans are checked only when first imported so running jobs keep their history.
- * @param plan - validated plan document from the initial import.
+ * Called on first import and on feedback revisions; existing bound plans replay unchanged.
+ * @param plan - validated plan document being imported.
  */
 export declare function assertCodingPlan(plan: PlanDocument): void;
 /**

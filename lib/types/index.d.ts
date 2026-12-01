@@ -5,11 +5,14 @@ import * as Loop from './loop/index.ts';
 import * as Laya from './laya/index.ts';
 import * as Panel from './panel/index.ts';
 import type { ReviewerSelection } from './reviewer-wire.ts';
+import { type SignalMode } from './wire.ts';
 export type * from './laya/types.ts';
 export type * from './panel/types.ts';
 export declare const name = "long-task";
 export declare const inject: string[];
 export interface Config {
+    reviewerSignals: Volatile<SignalMode>;
+    reviewerSignalGates: Volatile<Record<string, number>>;
     independentReview: Volatile<boolean>;
     nonCodingMode: Volatile<'direct' | 'selfCheck' | 'independent'>;
     reviewer: Volatile<ReviewerSelection>;
@@ -32,6 +35,8 @@ export interface Config {
     outputPerMillion: Volatile<number>;
 }
 export declare const Config: schema<Schemastery.ObjectS<NoInfer<{
+    reviewerSignals: schema<"off" | "observe" | "gate", "off" | "observe" | "gate", "volatile-defined">;
+    reviewerSignalGates: schema<NoInfer<import("@deepseek-ai/cosmokit").Dict<number, string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<number, string>>, "volatile-defined">;
     independentReview: schema<boolean, boolean, "volatile-defined">;
     nonCodingMode: schema<"direct" | "selfCheck" | "independent", "direct" | "selfCheck" | "independent", "volatile-defined">;
     reviewer: schema<NoInfer<Schemastery.ObjectS<NoInfer<{
@@ -88,6 +93,8 @@ export declare const Config: schema<Schemastery.ObjectS<NoInfer<{
         }>>>, "volatile">;
         startupTimeoutMs: schema<number, number, "defined">;
         maxResponseCharacters: schema<number, number, "defined">;
+        completionEvidenceFloorBytes: schema<number, number, "defined">;
+        signalTimeoutMs: schema<number, number, "defined">;
         completionInputBytes: schema<number, number, "defined">;
         completionMaxTokens: schema<number, number, "defined">;
     }>>, Schemastery.ObjectT<NoInfer<{
@@ -110,6 +117,8 @@ export declare const Config: schema<Schemastery.ObjectS<NoInfer<{
         }>>>, "volatile">;
         startupTimeoutMs: schema<number, number, "defined">;
         maxResponseCharacters: schema<number, number, "defined">;
+        completionEvidenceFloorBytes: schema<number, number, "defined">;
+        signalTimeoutMs: schema<number, number, "defined">;
         completionInputBytes: schema<number, number, "defined">;
         completionMaxTokens: schema<number, number, "defined">;
     }>>, "plain">;
@@ -125,6 +134,8 @@ export declare const Config: schema<Schemastery.ObjectS<NoInfer<{
     maxAssessments: schema<number, number, "volatile-defined">;
     maxMinutes: schema<number, number, "volatile-defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
+    reviewerSignals: schema<"off" | "observe" | "gate", "off" | "observe" | "gate", "volatile-defined">;
+    reviewerSignalGates: schema<NoInfer<import("@deepseek-ai/cosmokit").Dict<number, string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<number, string>>, "volatile-defined">;
     independentReview: schema<boolean, boolean, "volatile-defined">;
     nonCodingMode: schema<"direct" | "selfCheck" | "independent", "direct" | "selfCheck" | "independent", "volatile-defined">;
     reviewer: schema<NoInfer<Schemastery.ObjectS<NoInfer<{
@@ -181,6 +192,8 @@ export declare const Config: schema<Schemastery.ObjectS<NoInfer<{
         }>>>, "volatile">;
         startupTimeoutMs: schema<number, number, "defined">;
         maxResponseCharacters: schema<number, number, "defined">;
+        completionEvidenceFloorBytes: schema<number, number, "defined">;
+        signalTimeoutMs: schema<number, number, "defined">;
         completionInputBytes: schema<number, number, "defined">;
         completionMaxTokens: schema<number, number, "defined">;
     }>>, Schemastery.ObjectT<NoInfer<{
@@ -203,6 +216,8 @@ export declare const Config: schema<Schemastery.ObjectS<NoInfer<{
         }>>>, "volatile">;
         startupTimeoutMs: schema<number, number, "defined">;
         maxResponseCharacters: schema<number, number, "defined">;
+        completionEvidenceFloorBytes: schema<number, number, "defined">;
+        signalTimeoutMs: schema<number, number, "defined">;
         completionInputBytes: schema<number, number, "defined">;
         completionMaxTokens: schema<number, number, "defined">;
     }>>, "plain">;

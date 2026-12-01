@@ -16,12 +16,14 @@ import type {LayaCompletionRequest,LayaCompletionScore,LayaTaskAssessment} from 
 import type {Config} from './index.ts'
 import {type JobState,type JobDelta,type Snapshot,type Request,type Acceptance,type BudgetLimits,requestSchema,loopSettingsSchema} from './wire.ts'
 import {jobSchema,readJobRecord,mergeJobRecord} from './job-record.ts'
+import type {FileDigests} from './file-digests.ts'
 import {capture,differences,hash} from './artifacts.ts'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import {LONG_TASK_PRESET} from './mode-preset.ts'
+import {missingGated} from './reviewer-signals.ts'
 import {guardDenial} from './guard-denial.ts'
-const empty=():JobState=>({route:'pending',planConfirmed:true,planAwaitingConfirmation:false,routingReason:'',reviewEnabled:true,nonCodingMode:'direct',reviewerArbitration:false,reviewerArbitrationMargin:5,autoDelegate:false,maxDelegates:3,inputTurn:null,implementation:null,reviewer:null,resolvedReviewerModel:null,resumeRequested:false,mode:'ordinary',jobId:null,cwd:'',phase:'idle',reason:'',startedAt:0,elapsedMs:0,activeSince:0,threshold:70,inputTokens:0,outputTokens:0,usageUnknown:false,toolCalls:0,assessments:0,noProgress:0,lastProgress:'',acceptances:[],changes:[],revalidating:[],pendingCalls:[],history:[],budget:null})
+const empty=():JobState=>({evidenceFormat:1,signalMode:'off',signalGates:{},route:'pending',planConfirmed:true,planAwaitingConfirmation:false,routingReason:'',reviewEnabled:true,nonCodingMode:'direct',reviewerArbitration:false,reviewerArbitrationMargin:5,autoDelegate:false,maxDelegates:3,inputTurn:null,implementation:null,reviewer:null,resolvedReviewerModel:null,resumeRequested:false,mode:'ordinary',jobId:null,cwd:'',phase:'idle',reason:'',startedAt:0,elapsedMs:0,activeSince:0,threshold:70,inputTokens:0,outputTokens:0,usageUnknown:false,toolCalls:0,assessments:0,noProgress:0,lastProgress:'',acceptances:[],changes:[],revalidating:[],pendingCalls:[],history:[],budget:null})
 const toolBudgetPause='长任务执行预算已达到上限。'
 const toolBudgetDenial='长任务预算已用尽，请调整设置后继续。'
 const pausedToolDenial=(reason:string)=>`长任务已暂停：${reason.replace(/[。.]$/u,'')}。请回复“继续”恢复，或在任务菜单结束任务。`
@@ -45,14 +47,23 @@ export class LongTasks extends TypertRemoteService {
  private masks=new Map<Agent,()=>void>()
  private turnJobs=new Map<Agent,{turn:number;jobId:string}>()
  private verifiedTurn=new WeakMap<Agent,number>()
+ private readonly priorPending=new WeakMap<Agent,ReadonlySet<string>>()
  private jobsHandle?:ProjectionHandle<JobState>
+ private readonly manifestCaches=new WeakMap<Session,{jobId:string|null;files:FileDigests}>()
+ private manifestCache(session:Session):FileDigests{
+  const jobId=this.state(session).jobId, cached=this.manifestCaches.get(session)
+  if(cached?.jobId===jobId)return cached.files
+  const files:FileDigests=new Map()
+  this.manifestCaches.set(session,{jobId,files})
+  return files
+ }
  private readonly lastWritten=new WeakMap<Session,JobState>()
  private readonly writeCounts=new WeakMap<Session,number>()
  private writes:Promise<unknown>=Promise.resolve()
  constructor(ctx:Context,private config:Config){super(ctx,'longTasks')}
  async* [Service.init]():AsyncGenerator<()=>void,void,void>{
   yield ()=>{this.stopped.abort();for(const dispose of this.masks.values())dispose();this.masks.clear();this.turnJobs.clear()}
-  this.jobsHandle=await this.ctx.sessionProjections.register({key:'long-task-job',stateVersion:6,stateSchema:jobSchema,init:empty,
+  this.jobsHandle=await this.ctx.sessionProjections.register({key:'long-task-job',stateVersion:7,stateSchema:jobSchema,init:empty,
    apply(state,event):JobState{
     const record=readJobRecord(event)
     if(record){const merged=mergeJobRecord(state,record);if(merged!==undefined)return merged}
@@ -81,6 +92,14 @@ export class LongTasks extends TypertRemoteService {
    const job=this.state(session)
    if(job.phase==='active')this.update(session,{...job,phase:'paused',resumeRequested:false,reason:job.pendingCalls.length?'上次动作结果不确定；请先核查产物再继续。':'应用已重载；点击继续恢复原任务。',activeSince:0})
   }
+  // Older hosts assemble tool declarations before agent/pre-step.
+  this.ctx.on('session/event',(session,event)=>{
+   if(event.type!=='turn/start')return
+   const agent=this.ctx.get('agents')?.get(session.id)
+   if(!agent)return
+   if(this.toolVisible(agent)){this.masks.get(agent)?.();this.masks.delete(agent)}
+   else if(!this.masks.has(agent))this.masks.set(agent,agent.ctx.tools.restrict({deny:['loop_tasks']}))
+  })
   this.ctx.on('agent/pre-step',async({agent,turn,signal,messages},next)=>{
    let job=this.state(agent.session)
    const preset=this.ctx.get('agentPresets')?.composedPreset(agent.ctx)??agent.session.header.agentPreset
@@ -102,6 +121,8 @@ export class LongTasks extends TypertRemoteService {
       incomplete:!!review.feedback?.incomplete || text.length>limit}})
     }
    }
+   // Pending before this model step is uncertain history; new sibling calls belong to the live batch.
+   this.priorPending.set(agent,new Set(job.pendingCalls))
    const currentReview = this.ctx.get('claudeCompletionReviews')?.reviewOf(agent.session)
    if (job.mode === 'long' && (currentReview?.feedback || currentReview?.discussing)) return next()
    const old=this.turnJobs.get(agent)
@@ -111,11 +132,11 @@ export class LongTasks extends TypertRemoteService {
     const budget=this.budgetIssue(job);if(budget){this.pause(agent,budget);throw new Error(budget)}
     await this.before(agent,signal)
    }else if(job.mode!=='long'&&preset!==LONG_TASK_PRESET){
-    if(!this.masks.has(agent))this.masks.set(agent,agent.ctx.tools.restrict({deny:['loop_tasks','laya_tasks']}))
+    if(!this.masks.has(agent))this.masks.set(agent,agent.ctx.tools.restrict({deny:['loop_tasks']}))
    }
    return next()
   })
-  this.ctx.on('agent/disposed',({agent})=>{this.masks.get(agent)?.();this.masks.delete(agent);this.turnJobs.delete(agent)})
+  this.ctx.on('agent/disposed',({agent})=>{this.masks.get(agent)?.();this.masks.delete(agent);this.turnJobs.delete(agent);this.priorPending.delete(agent)})
   this.ctx.tools.guard(exec=>{
    if(!exec.agent||exec.agent.session.header.origin==='subagent')return
    const {job,limit}=this.toolBudget(exec.agent.session)
@@ -134,7 +155,7 @@ export class LongTasks extends TypertRemoteService {
    if(['loop_tasks','laya_tasks'].includes(exec.name)&&job.mode!=='long')return guardDenial('请先在输入区显式开启长任务模式。')
    if(job.mode==='long'&&job.phase!=='active')return guardDenial(pausedToolDenial(job.reason))
    if(job.mode==='long'){
-    if(job.pendingCalls.some(id=>id!==exec.callId)&&!['loop_tasks','laya_tasks','read','ls','glob','grep','read_image'].includes(exec.name))return guardDenial('存在结果不确定的旧动作，请核查后在界面确认。')
+    if(job.pendingCalls.some(id=>id!==exec.callId&&(this.priorPending.get(exec.agent!)?.has(id)??true))&&!['loop_tasks','laya_tasks','read','ls','glob','grep','read_image'].includes(exec.name))return guardDenial('存在结果不确定的旧动作，请核查后在界面确认。')
     const elapsed=job.elapsedMs+Math.max(0,Date.now()-job.activeSince)
     if(job.toolCalls>limit||elapsed>this.jobLimits(job).minutes*60000){this.pause(exec.agent,toolBudgetPause);return guardDenial(toolBudgetDenial)}
    }
@@ -168,7 +189,7 @@ export class LongTasks extends TypertRemoteService {
   return null
  }
  state(session:Session):JobState{
-  const job=this.jobsHandle?.stateOf(session)??empty()
+  const job=this.jobsHandle ? this.jobsHandle.stateOf?.(session) ?? this.ctx.sessionProjections.stateOf(session,'long-task-job') as JobState : empty()
   if(!this.seenSessions.has(session.id)){
    this.seenSessions.add(session.id)
    if(job.phase==='active'){
@@ -198,7 +219,7 @@ export class LongTasks extends TypertRemoteService {
   if(job.acceptances.length===0){if(job.changes.length!==0)this.update(agent.session,{...job,changes:[]});return}
   const latest=new Map(job.acceptances.map(a=>[a.taskId,a]));const changes:JobState['changes']=[]
   for(const accepted of latest.values()){
-   try {const files=await capture(agent,accepted.paths,signal,accepted.manifestVersion);const paths=differences(accepted.files,files)
+   try {const files=await capture(agent,accepted.paths,signal,accepted.manifestVersion,this.manifestCache(agent.session));const paths=differences(accepted.files,files)
     if(paths.length)changes.push({taskId:accepted.taskId,paths,reason:'已验收，交付物变化待复核'})
    }catch(e){signal.throwIfAborted();changes.push({taskId:accepted.taskId,paths:accepted.paths,reason:String(e)})}
   }
@@ -231,7 +252,13 @@ export class LongTasks extends TypertRemoteService {
  assertUnchanged(agent:Agent):void{const unresolved=this.unresolvedChanges(agent);if(unresolved.length)throw new Error('已验收交付物变化，请核查差异并单独提交 revalidateTaskIds 和 repairAnalysis：'+JSON.stringify(unresolved))}
  async evaluate(agent:Agent,request:LayaCompletionRequest,signal:AbortSignal):Promise<LayaCompletionScore>{
   const job=this.state(agent.session),selection=job.reviewer
-  const score=await this.ctx.reviewers.evaluate(selection&&job.resolvedReviewerModel?{...selection,model:job.resolvedReviewerModel}:selection,request,signal,agent)
+  const local = !selection || selection.backend==='laya'
+  const judged = local && job.signalMode!=='off' ? {...request,signals:job.signalMode} : request
+  const score=await this.ctx.reviewers.evaluate(selection&&job.resolvedReviewerModel?{...selection,model:job.resolvedReviewerModel}:selection,judged,signal,agent)
+  if(local && job.signalMode==='gate'){
+   const missing=missingGated(request.taskType ?? 'execution',score.signals,job.signalGates)
+   if(missing.length)throw new Error('Laya did not answer gated signal '+missing.join(', ')+'; no pass was recorded.')
+  }
   signal.throwIfAborted()
   if(!this.active(agent)||this.state(agent.session).jobId!==job.jobId||this.stopped.signal.aborted)throw new Error('评分期间任务已停止，未发布结果。')
   if(selection?.backend==='jev'){
@@ -253,10 +280,10 @@ export class LongTasks extends TypertRemoteService {
  async prepare(agent:Agent,item:LayaTaskAssessment,signal:AbortSignal):Promise<Acceptance>{
   const paths=item.affectedPaths??[]
   if(item.taskType!=='opinion'&&paths.length===0)throw new Error('执行任务必须在 plan.md 的 affectedPaths 中声明实际交付路径；文本分析可用 taskType=opinion。')
-  return {jobId:this.state(agent.session).jobId!,taskId:item.id,at:Date.now(),fingerprint:item.fingerprint,result:item.result,evidenceIds:[...item.evidenceIds],score:0,paths:[...paths],manifestVersion:2,files:await capture(agent,paths,signal,2)}
+  return {jobId:this.state(agent.session).jobId!,taskId:item.id,at:Date.now(),fingerprint:item.fingerprint,result:item.result,evidenceIds:[...item.evidenceIds],score:0,paths:[...paths],manifestVersion:2,files:await capture(agent,paths,signal,2,this.manifestCache(agent.session))}
  }
  async accept(agent:Agent,prepared:Acceptance,score:number,signal:AbortSignal):Promise<void>{
-  const fresh=await capture(agent,prepared.paths,signal,prepared.manifestVersion)
+  const fresh=await capture(agent,prepared.paths,signal,prepared.manifestVersion,this.manifestCache(agent.session))
   if(!this.active(agent)||this.stopped.signal.aborted||this.state(agent.session).jobId!==prepared.jobId)throw new Error('评分期间任务已暂停，未发布通过结果。')
   if(differences(prepared.files,fresh).length)throw new Error('交付物在评分期间变化，结果未通过；请重新提交。')
   this.update(agent.session,{...this.state(agent.session),acceptances:[...this.state(agent.session).acceptances,{...prepared,score}],revalidating:this.state(agent.session).revalidating.filter(id=>id!==prepared.taskId),changes:this.state(agent.session).changes.filter(x=>x.taskId!==prepared.taskId)})
@@ -275,7 +302,7 @@ export class LongTasks extends TypertRemoteService {
   const session=id?this.ctx.sessions.get(id as Session['id']):undefined,review=session?this.ctx.get('claudeCompletionReviews')?.reviewOf(session):undefined
   const job=session?this.state(session):null
   const loop=loopSettingsSchema.parse(Object.fromEntries(Object.keys(loopSettingsSchema.shape).map(key=>[key,this.config.loop[key as keyof typeof loopSettingsSchema.shape].get()??null])))
-  return {reviewer:await this.ctx.reviewers.view(),loop,job,laya:{phase:this.ctx.get('layaController')?.status().phase??'disabled',error:this.ctx.get('layaController')?.status().error??null},settings:{independentReview:this.config.independentReview.get(),confirmPlan:this.config.loop.confirmPlan.get(),nonCodingMode:this.config.nonCodingMode.get(),reviewerArbitration:this.config.reviewerArbitration.get(),reviewerArbitrationMargin:this.config.reviewerArbitrationMargin.get(),autoDelegate:this.config.autoDelegate.get(),maxDelegates:this.config.maxDelegates.get(),maxModelTokens:this.config.maxModelTokens.get(),maxCost:this.config.maxCost.get(),inputPerMillion:this.config.inputPerMillion.get(),outputPerMillion:this.config.outputPerMillion.get(),threshold:this.config.loop.layaReviewThreshold.get(),noProgressLimit:this.config.noProgressLimit.get(),maxToolCalls:this.config.maxToolCalls.get(),maxAssessments:this.config.maxAssessments.get(),maxMinutes:this.config.maxMinutes.get()},planPath:review?.plan?.path??null,currentTaskId:review?.tasks.find(t=>!review.assessments[t.id]?.passed)?.id??null,tasks:review?.tasks.map(t=>({id:t.id,title:t.title,passed:review.assessments[t.id]?.passed===true}))??[]}
+  return {reviewer:await this.ctx.reviewers.view(),loop,job,laya:{phase:this.ctx.get('layaController')?.status().phase??'disabled',error:this.ctx.get('layaController')?.status().error??null},settings:{reviewerSignals:this.config.reviewerSignals.get(),reviewerSignalGates:this.config.reviewerSignalGates.get(),independentReview:this.config.independentReview.get(),confirmPlan:this.config.loop.confirmPlan.get(),nonCodingMode:this.config.nonCodingMode.get(),reviewerArbitration:this.config.reviewerArbitration.get(),reviewerArbitrationMargin:this.config.reviewerArbitrationMargin.get(),autoDelegate:this.config.autoDelegate.get(),maxDelegates:this.config.maxDelegates.get(),maxModelTokens:this.config.maxModelTokens.get(),maxCost:this.config.maxCost.get(),inputPerMillion:this.config.inputPerMillion.get(),outputPerMillion:this.config.outputPerMillion.get(),threshold:this.config.loop.layaReviewThreshold.get(),noProgressLimit:this.config.noProgressLimit.get(),maxToolCalls:this.config.maxToolCalls.get(),maxAssessments:this.config.maxAssessments.get(),maxMinutes:this.config.maxMinutes.get()},planPath:review?.plan?.path??null,currentTaskId:review?.tasks.find(t=>!review.assessments[t.id]?.passed)?.id??null,tasks:review?.tasks.map(t=>({id:t.id,title:t.title,passed:review.assessments[t.id]?.passed===true}))??[]}
  }
  @Remote
  /** Pause a freshly imported plan until the user confirms it. */
@@ -330,7 +357,11 @@ export class LongTasks extends TypertRemoteService {
    }
    if(request.op==='saveReviewPolicy'){
     const {op,enabled,confirmPlan,...fields}=request
-    await this.ctx.settings.update('long-task',{...fields,...(enabled===undefined?{}:{independentReview:enabled}),...(confirmPlan===undefined?{}:{loop:{confirmPlan}})})
+    const patch={...fields,...(enabled===undefined?{}:{independentReview:enabled})}
+    await this.ctx.settings.mutate('long-task',[
+     ...Object.entries(patch).map(([key,value])=>({op:'set' as const,path:[key],value})),
+     ...(confirmPlan===undefined?[]:[{op:'set' as const,path:['loop','confirmPlan'],value:confirmPlan}]),
+    ])
     return this.snapshot()
    }
    if(request.op==='saveLoop'){await this.ctx.settings.update('long-task',{loop:request.loop});return this.snapshot()}
@@ -371,7 +402,9 @@ export class LongTasks extends TypertRemoteService {
      const jobId = randomUUID(), cwd = session.header.cwd ?? '', now = Date.now()
      const previous = feedback ? this.ctx.get('claudeCompletionReviews')?.reviewOf(session)?.plan?.document : null
      const phase = feedback && job.phase !== 'done' ? 'ended' : job.phase
-     job = {...empty(), jobId, cwd, startedAt:now, inputTurn,
+     const signalMode = this.config.reviewerSignals.get()
+     job = {...empty(), jobId, cwd, startedAt:now, inputTurn, evidenceFormat:2, signalMode,
+      signalGates:signalMode==='gate'?{...this.config.reviewerSignalGates.get()}:{},
       history:job.jobId ? [...job.history,{jobId:job.jobId,phase,at:now}] : job.history,
       implementation:job.jobId ? {planPath:resolve(cwd,'.dsh','long-task',jobId,'plan.md'),
        analysisScopeHash:previous ? planScopeHash(previous) : null, kind:decision?.kind ?? 'pending', ...(decision?{feedbackId:decision.id}:{})} : null,

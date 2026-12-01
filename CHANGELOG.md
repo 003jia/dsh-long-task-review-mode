@@ -1,5 +1,21 @@
 # Changelog / 更新记录
 
+## v0.6.2 · 2026-12-01
+
+- 验收输入保留工具回执头尾、验证输出结尾与任务开始后的代码差异。旧任务沿用原证据格式及验收记录。
+- 新增可选 Laya 验收信号与宿主测量，支持观察、设置门槛和报告导出。默认关闭，标定后建议先观察。
+- 任务内步数上限改为进度检查点，停滞判定会考虑真实工具工作。并行子代理的同批调用可正常启动。
+- 提前指明计划路径冲突，简化计划验证错误与协议通知。统一长任务状态卡、设置与驾驶舱主题。
+- 包含 v0.6.0 的全局工作纪律能力。支持 DSH 0.2.1-rc.3、0.2.2-alpha.2、0.2.2-rc.5、0.2.3-alpha.2。
+
+## 0.6.0 — 2026-12-01
+
+- **Claude Loop 内置全局工具与额度纪律（整合 `tool-discipline 1.11.0`）**：在 DSH 进程内通过原生 `tokenMeter`、会话事件与工具调度器提供四档实时可调的工作纪律（`硬护栏 guard` 默认 / `软引导 advisory` / `仅观测 observe` / `关闭 off`），零外部脚本进程开销，取代独立无界面包 `dsh-tool-discipline`。
+- **大上下文护栏、防死循环终止与只读复用**：支持单轮工具调用上限（默认 50）、单轮累计输入 Token 预算（默认 500 万，满 3 轮后生效）、高上下文预警（默认 ≥15 万 Token 首步注入组批与压缩提醒）、会话路径复盘与调用上限（100 / 200 次），以及连续无视预算拒绝满步数后通过 `agent/pre-step` 直接终止本轮（同一步内的并行调用不误计入）；保留 `mtime`+大小校验的同轮 `read`/`grep`/`glob` 结果记忆（兼容 `toolDisciplineReadReuse`）与默认开启的回复末尾运行统计行。活跃长任务会话自动将全局硬拦截让位给任务级 `JobBudget`。
+- **设置页全局调控面板**：在 **设置 → 长任务模式 → Claude Loop** 中新增“全局工具与额度纪律（DSH 整体调控）”渐进披露面板，修改立即对所有会话生效。
+- **Global DSH tool & context discipline integrated into Claude Loop (`tool-discipline 1.11.0` port)**: brings four live-switchable modes (`guard` default / `advisory` / `observe` / `off`) directly into DSH's in-process `tokenMeter`, session events, and native tool scheduler, superseding the standalone headless `dsh-tool-discipline` bundle.
+- **Per-turn input-token guardrails, repeated-denial termination & read memory**: enforces per-turn call ceilings (default 50), cumulative input-token budgets (default 5M after 3 rounds), high-context warnings (default ≥150k tokens), session review/stop checkpoints (100 / 200 calls), and automatic `agent/pre-step` turn termination after repeated post-denial tool steps (exempting parallel calls within the same step). Preserves `mtime`+size-verified same-turn `read`/`grep`/`glob` reuse (`toolDisciplineReadReuse`) and enabled-by-default runtime stats footers, while active long-task jobs automatically defer hard caps to their durable `JobBudget`.
+
 ## 0.5.0 — 2026-12-01
 
 - **会话顶部一体化拆分胶囊与弹窗操作**：移除重复的顶部按钮，合并为单一双段胶囊（左段状态点、真实状态与通过进度直达右侧面板，右段分组菜单）；追加预算、补充需求移入标准 `Modal` 对话框，不再内联撑高标题栏；结束任务与未完成下新建任务增加二次确认，导出报告支持双语本地化，后台通知支持点击聚焦并定位面板。

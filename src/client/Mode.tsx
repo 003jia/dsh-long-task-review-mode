@@ -3,9 +3,10 @@ import { useEffect, useRef, useState } from 'react'
 import { Button, Menu, Modal, StateDot, type MenuEntry, type StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsRuntime, PropsLocale, InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
 import type { JobState, Request, Snapshot } from '../wire.ts'
+import {signalLabel} from './signal-labels.ts'
 import {
   buildAcceptanceReport, downloadMarkdown, effectiveJobLimits, formatCompactCount,
-  formatElapsedClock, formatReviewerSummary, jobLiveElapsedMs, useLiveNow,
+  formatElapsedClock, formatReviewerSummary, jobLiveElapsedMs, useLiveNow, hasUncertainActions,
 } from './format.ts'
 import type { Key } from './locales.ts'
 import css from './LongTask.module.css'
@@ -131,7 +132,7 @@ export function Mode({ sessionId, useProjection, useSessionStatus, act, open, t 
       none: t('reportNone'),
       changesHeading: t('reportChanges'),
       reasonHeading: t('reason'),
-      pathsLabel: t('reportPaths'),
+      pathsLabel: t('reportPaths'), signalHeading:t('signalReports'), signalName:name => signalLabel(name,t),
     }, flow)
     downloadMarkdown(`long-task-${job.jobId ?? 'report'}.md`, content)
   }
@@ -220,7 +221,7 @@ export function Mode({ sessionId, useProjection, useSessionStatus, act, open, t 
     entries.push({ id: 'resume', label: t(job.planAwaitingConfirmation ? 'confirmAndResume' : 'resume'), disabled: busy })
   }
 
-  if (job.pendingCalls.length > 0) {
+  if (hasUncertainActions(job, flow)) {
     entries.push({ id: 'acknowledge', label: t('ack'), disabled: busy })
   }
   if (['active', 'paused', 'blocked'].includes(job.phase)) {

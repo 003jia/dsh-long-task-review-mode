@@ -1,10 +1,12 @@
 /** Right-sidebar Long-Task cockpit: job-truth status, in-place controls, live budgets and focused task checklist. */
+import { signalLabel } from '../../client/signal-labels.ts'
+import type { ReviewSignal } from '../../reviewer-signals.ts'
 import { useState } from 'react'
 import { Button, Modal, StateDot, type StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime, InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
 import {
   buildAcceptanceReport, downloadMarkdown, effectiveJobLimits, formatCompactCount,
-  formatElapsedClock, formatReviewerSummary, formatStepDuration, jobLiveElapsedMs, useLiveNow,
+  formatElapsedClock, formatReviewerSummary, formatStepDuration, jobLiveElapsedMs, useLiveNow, hasUncertainActions,
 } from '../../client/format.ts'
 import type { JobState, Request, Snapshot } from '../../wire.ts'
 import type { LoopFlow, LoopPhase, LoopReview, LoopTaskReview } from '../types.ts'
@@ -107,7 +109,7 @@ function mergeChecklistItems(
       && JSON.stringify(item.evidenceIds) === JSON.stringify(task.evidenceIds))
     const durableAccepted = !invalidated.has(task.id) ? acceptedById.get(task.id) : undefined
     const passed = Boolean((judged?.passed && !invalidated.has(task.id)) || durableAccepted)
-    const score = judged?.score ?? (durableAccepted ? { rate: durableAccepted.score } : null)
+    const score = judged?.score ?? (durableAccepted ? { rate: durableAccepted.score, signals: durableAccepted.signals } : null)
     const reason = judged?.reason ?? ''
     const reused = Boolean(judged?.reused || (!judged && durableAccepted))
     const staleScore = Boolean(judged?.score && !reviewCurrent && !durableAccepted)
@@ -215,7 +217,7 @@ export function LoopPanel({ sessionId, useProjection, useSession, useSessionStat
       none: t('reportNone'),
       changesHeading: t('reportChanges'),
       reasonHeading: t('reason'),
-      pathsLabel: t('reportPaths'),
+      pathsLabel: t('reportPaths'), signalHeading:t('signalReports'), signalName:name => signalLabel(name,t),
     }, flow)
     downloadMarkdown(`long-task-${job.jobId}.md`, md)
   }
@@ -244,7 +246,7 @@ export function LoopPanel({ sessionId, useProjection, useSession, useSessionStat
           {reviewerText && <span className={css.reviewerTag}>{reviewerText}</span>}
         </div>
         {job?.reason && <p className={css.statusReason}>{job.reason}</p>}
-        {job && job.pendingCalls.length > 0 && (
+        {job && hasUncertainActions(job, flow) && (
           <p className={css.warnCallout} role="alert">{t('uncertainNotice')}</p>
         )}
         {job && job.changes.length > 0 && (
@@ -264,7 +266,7 @@ export function LoopPanel({ sessionId, useProjection, useSession, useSessionStat
                 {t('pauseTask')}
               </Button>
             )}
-            {job.pendingCalls.length > 0 && (
+            {hasUncertainActions(job, flow) && (
               <Button variant="outline" disabled={busy} onClick={() => void runJobAction('acknowledge')}>
                 {t('ackUncertain')}
               </Button>
@@ -336,6 +338,7 @@ export function LoopPanel({ sessionId, useProjection, useSession, useSessionStat
             <TaskChecklist
               items={items}
               verifiedCount={verifiedCount}
+              gates={job?.signalGates ?? {}}
               currentTaskId={currentTask?.id ?? null}
               t={t}
             />
@@ -347,6 +350,7 @@ export function LoopPanel({ sessionId, useProjection, useSession, useSessionStat
               reviewCurrent={reviewCurrent}
               threshold={job?.threshold ?? latestReview?.threshold ?? 70}
               reviews={currentReviews}
+              gates={job?.signalGates ?? {}}
               omittedReviews={flow?.omittedReviews ?? 0}
               t={t}
             />
@@ -591,11 +595,13 @@ function TaskChecklist({
   items,
   verifiedCount,
   currentTaskId,
+  gates,
   t,
 }: {
   items: readonly EnrichedTaskItem[]
   verifiedCount: number
   currentTaskId: string | null
+  gates: Record<string, number>
   t: PropsLocale<'loopFlow'>['t']
 }) {
   const collapseApproved = items.length > 8 && verifiedCount > 3
@@ -618,11 +624,11 @@ function TaskChecklist({
       {collapsedPassed.length > 0 && (
         <details className={css.collapsedGroup}>
           <summary>{t('completedGroup')} ({collapsedPassed.length})</summary>
-          <TaskRows items={collapsedPassed} currentTaskId={null} t={t} />
+          <TaskRows gates={gates} items={collapsedPassed} currentTaskId={null} t={t} />
         </details>
       )}
 
-      <TaskRows items={activeOrPending} currentTaskId={currentTaskId} t={t} />
+      <TaskRows gates={gates} items={activeOrPending} currentTaskId={currentTaskId} t={t} />
     </section>
   )
 }
@@ -640,10 +646,12 @@ function visualLabelKey(visual: TaskVisualState): LoopKey {
 function TaskRows({
   items,
   currentTaskId,
+  gates,
   t,
 }: {
   items: readonly EnrichedTaskItem[]
   currentTaskId: string | null
+  gates: Record<string, number>
   t: PropsLocale<'loopFlow'>['t']
 }) {
   return (
@@ -675,6 +683,7 @@ function TaskRows({
               {item.evidenceIds.length > 0 && (
                 <p className={css.taskMeta}><strong>{t('citedReceipts')}:</strong> #{item.evidenceIds.join(', #')}</p>
               )}
+              <SignalList signals={item.score?.signals} gates={gates} t={t} />
               {item.reused && item.passed && (
                 <p className={css.taskHint}>{t('reusedAssessment')}</p>
               )}
@@ -693,12 +702,31 @@ function TaskRows({
   )
 }
 
+function SignalList({ signals, gates, t }: {
+  signals: readonly ReviewSignal[] | undefined
+  gates: Readonly<Record<string, number>>
+  t: PropsLocale<'loopFlow'>['t']
+}) {
+  if (!signals?.length) return null
+  return <div className={css.dimensionList} role="group" aria-label={t('signalReports')}>
+    {signals.map(({name, rate}) => {
+      const floor = Object.hasOwn(gates, name) ? gates[name] : undefined
+      return <div key={name} className={css.dimensionRow} data-low={rate < (floor ?? 0.5) || undefined} data-gated={floor !== undefined || undefined}>
+        <span><span>{signalLabel(name, t)}</span>{floor !== undefined && <small> · {t('signalMinimum')} {Math.round(floor * 100)}%</small>}</span>
+        <div className={css.meterTrack} aria-hidden="true"><div className={css.meterFill} style={{width:`${rate * 100}%`}} /></div>
+        <strong>{Math.round(rate * 100)}%</strong>
+      </div>
+    })}
+  </div>
+}
+
 function AssessmentSummary({
   latestReview,
   reviewCurrent,
   threshold,
   reviews,
   omittedReviews,
+  gates,
   t,
 }: {
   latestReview: LoopReview | undefined
@@ -706,6 +734,7 @@ function AssessmentSummary({
   threshold: number
   reviews: readonly LoopReview[]
   omittedReviews: number
+  gates: Record<string, number>
   t: PropsLocale<'loopFlow'>['t']
 }) {
   const overallScore = latestReview?.stage === 'overall' && reviewCurrent ? latestReview.score : null
@@ -742,6 +771,8 @@ function AssessmentSummary({
           ))}
         </div>
       )}
+
+      {reviewCurrent && latestReview?.stage === 'overall' && <SignalList signals={overallScore?.signals} gates={gates} t={t} />}
 
       {reviews.length > 1 && (
         <details className={css.reviewHistory}>

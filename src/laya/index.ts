@@ -1,4 +1,5 @@
 /** One local Laya MCP connection shared by model tools and task evaluation. */
+import { collectSignals } from './signal-call.ts'
 import { Service, type Context, type Volatile } from '@deepseek-ai/cordis'
 import schema from '@deepseek-ai/schemastery'
 import { homedir } from 'node:os'
@@ -34,6 +35,8 @@ export interface Config {
   /** Complete original JSON response budget for the settings page. */
   maxResponseCharacters: number
   /** UTF-8 state budget stays below the checkpoint's token ceiling; larger inputs are refused. */
+  completionEvidenceFloorBytes: number
+  signalTimeoutMs: number
   completionInputBytes: number
   /** Answering budget for the locally installed 8192-position ModernBERT checkpoints. */
   completionMaxTokens: number
@@ -52,6 +55,8 @@ export const Config = schema.object({
   }).volatile(),
   startupTimeoutMs: schema.number().step(1).min(1000).max(3600000).default(120000),
   maxResponseCharacters: schema.number().step(1).min(1024).max(1048576).default(262144),
+  completionEvidenceFloorBytes: schema.number().min(0).max(1000).step(1).default(0),
+  signalTimeoutMs: schema.number().min(1000).max(600000).step(1).default(30000),
   completionInputBytes: schema.number().step(1).min(512).max(7000).default(6000),
   completionMaxTokens: schema.number().step(1).min(2048).max(8192).default(8192),
 })
@@ -63,7 +68,7 @@ interface Connection {
   tools: LayaTool[]
 }
 const statusFields = z.looseObject({
-  device: z.string().optional(), loaded: z.array(z.string()).optional(),
+  device: z.string().optional(), loaded: z.array(z.string()).nullish(),
   device_is_preference: z.boolean().optional(),
   package_versions: z.looseObject({ laya: z.string().nullable().optional() }).optional(),
 })
@@ -122,7 +127,7 @@ class LayaController extends TypertRemoteService {
     // with an explicit marker; evidence keeps its priority order and later entries are dropped
     // rather than redistributed evenly. Field order is load-bearing and lives in budget.ts.
     const budget = Math.min(this.config.completionInputBytes, this.config.completionMaxTokens - 1024)
-    const packed = packCompletionState(request, budget)
+    const packed = packCompletionState(request, budget, this.config.completionEvidenceFloorBytes)
     // Opinion items are judged on content quality: execution receipts are neither expected nor
     // scored, so the evidence anchors describe argument substantiation instead of receipts.
     const questions = completionQuestions(request)
@@ -138,11 +143,26 @@ class LayaController extends TypertRemoteService {
       gap: z.object({ type: z.literal('choice'), choice: z.enum(['missing', 'partial', 'evidence', 'constraints', 'defect', 'none']) }) }),
       routing: z.looseObject({ model: z.string().optional() }).optional(), device: z.string().optional(),
     }).parse(JSON.parse(json))
+    const elapsedMs = Date.now() - started
+    let signals: LayaCompletionScore['signals']
+    let signalElapsedMs: number | undefined
+    if (request.signals) {
+      const began = Date.now()
+      const deadline = AbortSignal.any([signal, current.lifetime.signal, AbortSignal.timeout(this.config.signalTimeoutMs)])
+      signals = await collectSignals(request.signals, request.taskType ?? 'execution', async questions => {
+        const reply = await this.call(current, 'laya_predict', {state: packed.state, questions,
+          max_len: this.config.completionMaxTokens, head_max_len: 512}, deadline, this.config.signalTimeoutMs)
+        return JSON.parse(reply).answers
+      }, message => this.ctx.logger.warn(message))
+      signal.throwIfAborted()
+      if (request.signals==='gate' && this.connection !== current) throw new Error('Laya connection changed during signal collection.')
+      signalElapsedMs = Date.now() - began
+    }
     const levels = 4
     return { rate: result.answers.completion.score / levels,
       dimensions: (['coverage', 'constraints', 'evidence'] as const).map(name => ({ name, rate: result.answers[name].score / levels })),
       confidence: result.answers.completion.confidence ?? null, model: result.routing?.model ?? null,
-      device: result.device ?? null, elapsedMs: Date.now() - started, json, gap: result.answers.gap.choice,
+      device: result.device ?? null, elapsedMs, ...(signalElapsedMs === undefined ? {} : {signals, signalElapsedMs}), json, gap: result.answers.gap.choice,
       criticalSatisfied: result.answers.critical.choice === 'satisfied',
       inputBytes: packed.inputBytes, evidenceTotal: packed.evidenceTotal, evidenceIncluded: packed.evidenceIncluded,
       evidenceDropped: packed.evidenceDropped, evidenceExcerpted: packed.evidenceExcerpted }

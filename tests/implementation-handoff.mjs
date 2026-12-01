@@ -5,16 +5,16 @@ import { feedbackCall } from './feedback-call.mjs'
 
 const markdown = document => '# Task plan\n\n```json\n' + JSON.stringify(document) + '\n```\n'
 
-/** Exercise an analysis-to-implementation handoff in an isolated sample project. */
+/** Replay the two human requests from the SmartFav incident with an isolated workspace. */
 export async function verifyImplementationHandoff({ctx, root, create, run, call, doc, stateOf, createUserMessage}) {
-  const agent = await create('sample-analysis-to-implementation')
+  const agent = await create('smartfav-analysis-to-implementation')
   const review = () => ctx.claudeCompletionReviews.reviewOf(agent.session)
-  const userPlan = join(root, 'sample-project/docs/plans/development-plan.md')
+  const userPlan = join(root, 'SmartFav-main/docs/plans/2026-11-28-development-plan.md')
   mkdirSync(dirname(userPlan), {recursive:true})
-  writeFileSync(userPlan, '# 开发计划\nM1：为示例数据集添加只读保护。\n')
-  const old = {...doc, goal:'分析示例工程的模块和目录', scope:'只读分析，不修改源码、配置、版本号或文档，不打包、不发布。'}
+  writeFileSync(userPlan, '# 开发计划\nM1：为原收藏夹添加只读保护。\n')
+  const old = {...doc, goal:'分析 SmartFav 工程并输出整体结构构造', scope:'只读分析，不修改源码、配置、版本号或文档，不打包、不发布。'}
   const badRevision = markdown({...old, revision:2, changes:['转入下一轮']})
-  const analysis = await run(agent, '请先分析示例工程的模块结构，给出架构图和功能图。', [
+  const analysis = await run(agent, '分析一下当前项目，并给我输出架构图、功能图', [
     call('loop_tasks', {kind:'coding', reason:'只读分析项目架构'}),
     call('write', {file_path:'plan.md', content:markdown(old)}),
     call('loop_tasks', {planPath:'plan.md'}),
@@ -29,10 +29,10 @@ export async function verifyImplementationHandoff({ctx, root, create, run, call,
     return {text:'请检查分析计划的修订记录。'}
   }], 'error')
 
-  const request = '@' + userPlan + ' 先记录 Git 基线，再按开发计划执行。'
-  const artifact = 'sample-project/dataset-access.js'
-  const source = 'export const canWriteDataset = owned => owned === true\n'
-  const implementation = {...doc, goal:'建立 Git 基线并按开发计划执行 M1', scope:'实现示例数据集只读保护',
+  const request = '@' + userPlan + ' 选给当前版本打个 git 版本，然后按照这个开发计划执行下吧'
+  const artifact = 'SmartFav-main/library-write-policy.js'
+  const source = 'export const canWriteBookmark = owned => owned === true\n'
+  const implementation = {...doc, goal:'建立 Git 基线并按开发计划执行 M1', scope:'实现原收藏夹只读保护',
     tasks:[{...doc.tasks[0], title:'实现 M1 写入策略', requirement:'交付并检查写入策略。', deliverables:[artifact], affectedPaths:[artifact]}]}
   let planPath, implementationId
   const result = await run(agent, request, [
@@ -78,7 +78,7 @@ export async function verifyImplementationHandoff({ctx, root, create, run, call,
   assert.equal(review().plan.document.goal, implementation.goal)
   assert.equal(readFileSync(join(root, artifact), 'utf8'), source)
   assert.equal(readFileSync(join(root, 'plan.md'), 'utf8'), badRevision)
-  assert.equal(readFileSync(userPlan, 'utf8'), '# 开发计划\nM1：为示例数据集添加只读保护。\n')
+  assert.equal(readFileSync(userPlan, 'utf8'), '# 开发计划\nM1：为原收藏夹添加只读保护。\n')
   await ctx.sessions.flush(agent.session)
   const disk = await ctx.sessionPersistence.open(agent.id, 'read')
   try {
@@ -88,9 +88,9 @@ export async function verifyImplementationHandoff({ctx, root, create, run, call,
   } finally { await disk.close() }
 
   // Desktop can also deliver a human message as steering before the current turn ends.
-  const running = await create('sample-steered-analysis')
+  const running = await create('smartfav-steered-analysis')
   let runningId
-  await run(running, '说明示例工程的架构', [
+  await run(running, '分析 SmartFav 的架构', [
     call('loop_tasks', {kind:'coding', reason:'只读分析代码'}),
     call('write', {file_path:'plan.md', content:markdown(old)}),
     call('loop_tasks', {planPath:'plan.md'}),
@@ -98,7 +98,7 @@ export async function verifyImplementationHandoff({ctx, root, create, run, call,
       const current = ctx.longTasks.state(running.session)
       assert.equal(current.phase, 'active')
       runningId = current.jobId
-      const paraphrase='分析阶段到此结束，开始实现 M1 的示例数据集写保护。'
+      const paraphrase='结构梳理到这里就好，接下来把 M1 的原收藏夹写保护落到代码里。'
       running.steer(createUserMessage({source:{kind:'user'},content:[{type:'text',text:paraphrase}]}))
       return {name:'fixture_lookup',args:{}}
     },
@@ -106,7 +106,7 @@ export async function verifyImplementationHandoff({ctx, root, create, run, call,
     () => {
       const current = ctx.longTasks.state(running.session)
       assert.notEqual(current.jobId, runningId)
-      assert.equal(ctx.claudeCompletionReviews.reviewOf(running.session).requirement, '分析阶段到此结束，开始实现 M1 的示例数据集写保护。')
+      assert.equal(ctx.claudeCompletionReviews.reviewOf(running.session).requirement, '结构梳理到这里就好，接下来把 M1 的原收藏夹写保护落到代码里。')
       assert.equal(ctx.claudeCompletionReviews.reviewOf(running.session).plan, null)
       if (running.cancel) running.cancel({kind:'user'})
       else running.abort()

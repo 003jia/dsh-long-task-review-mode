@@ -1,5 +1,6 @@
 /** Validated Remote codecs shared by the installed Host and Client. */
 import { z } from 'zod'
+import {signalSchema} from '../reviewer-signals.ts'
 import type { InvocationDescriptor, TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import type { LayaRequestId, LayaRequest, LayaSettings, LayaView, LayaResult, LayaCompletionReview, LayaCompletionScore } from './types.ts'
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types'
@@ -28,6 +29,7 @@ export const requestSchema: z.ZodType<LayaRequest> = z.object({
 /** Validates completion results crossing MCP and durable session boundaries. */
 export const completionScoreSchema: z.ZodType<LayaCompletionScore> = z.object({
 
+  signals: z.array(signalSchema).optional(), signalElapsedMs: z.number().nonnegative().optional(),
   rate: z.number().min(0).max(1),
   dimensions: z.array(z.object({ name: z.enum(['coverage', 'constraints', 'evidence']), rate: z.number().min(0).max(1) })),
   confidence: z.number().min(0).max(1).nullable(), model: z.string().nullable(), device: z.string().nullable(),

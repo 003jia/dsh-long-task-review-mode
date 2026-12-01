@@ -21,6 +21,10 @@ interface PreviousWork {
     exception: ReviewState['exception'];
 }
 export interface ReviewState {
+    evidenceFormat: 1 | 2;
+    signalGates: Record<string, number>;
+    protocolKey: string;
+    writes: Record<string, number>;
     jobId: string | null;
     feedback: FeedbackInput | null;
     discussing: boolean;
@@ -115,7 +119,6 @@ export declare class CompletionReviews extends Service {
     private readPlan;
     private checkPlan;
     private planningTool;
-    private reconcile;
     /**
      * Request one semantic route decision from the primary model, and publish related source invalidation before the next step.
      * @param agent - primary task owner.

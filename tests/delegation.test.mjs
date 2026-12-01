@@ -7,17 +7,16 @@ test('delegation guidance is empty while the user setting is off', () => {
   assert.equal(delegationGuidance({enabled: false, maxDelegates: 4}), '')
 })
 
-test('enabled guidance states the concurrency limit and the tool fallback order', () => {
+test('enabled guidance uses the current tools and their result-collection contract', () => {
   const text = delegationGuidance({enabled: true, maxDelegates: 5})
   assert.match(text, /explicit user request/)
   assert.match(text, /only after plan\.md has been imported/)
   assert.match(text, /at most 5/)
   assert.match(text, /spawn_teammate/)
-  assert.match(text, /run_in_background: true/)
-  assert.match(text, /job_output/)
+  assert.doesNotMatch(text, /run_in_background: true/)
+  assert.doesNotMatch(text, /job_output/)
   assert.match(text, /subagent_fork/)
-  assert.match(text, /list_agents/)
-  assert.match(text, /send_message/)
+  assert.match(text, /follow that tool's own description/)
   assert.match(text, /must not call loop_tasks or laya_tasks/)
   assert.match(text, /opinion items/)
   assert.match(text, /never accept a child/i)

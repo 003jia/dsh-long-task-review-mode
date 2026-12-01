@@ -3,6 +3,14 @@ import test from 'node:test'
 import {packCompletionState} from '../src/laya/budget.ts'
 import {passes, displayedItems, digest, fingerprint, DIMENSION_FLOOR} from '../src/loop/task-state.ts'
 import {assertCodingPlan} from '../src/loop/plan-file.ts'
+import {requestSchema} from '../src/wire.ts'
+
+test('review policy accepts modes and bounds each configured signal threshold', () => {
+  const request = {op:'saveReviewPolicy', reviewerSignals:'gate', reviewerSignalGates:{consistency:0.5}}
+  assert.deepEqual(requestSchema.parse(request), request)
+  assert.throws(() => requestSchema.parse({...request, reviewerSignalGates:{consistency:1.5}}))
+  assert.throws(() => requestSchema.parse({...request, reviewerSignals:'auto'}))
+})
 
 const task = (extra = {}) => ({id: 'T1', title: 'T1', requirement: 'Do T1', status: 'completed', result: 'done',
   evidenceIds: [], affectedPaths: ['T1.ts'], critical: true, checks: ['npm test'], ...extra})

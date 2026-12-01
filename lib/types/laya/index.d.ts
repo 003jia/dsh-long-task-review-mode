@@ -1,4 +1,3 @@
-/** One local Laya MCP connection shared by model tools and task evaluation. */
 import { type Context, type Volatile } from '@deepseek-ai/cordis';
 import schema from '@deepseek-ai/schemastery';
 import type { LayaSettings } from './types.ts';
@@ -12,6 +11,8 @@ export interface Config {
     /** Complete original JSON response budget for the settings page. */
     maxResponseCharacters: number;
     /** UTF-8 state budget stays below the checkpoint's token ceiling; larger inputs are refused. */
+    completionEvidenceFloorBytes: number;
+    signalTimeoutMs: number;
     completionInputBytes: number;
     /** Answering budget for the locally installed 8192-position ModernBERT checkpoints. */
     completionMaxTokens: number;
@@ -41,6 +42,8 @@ export declare const Config: schema<Schemastery.ObjectS<NoInfer<{
     }>>>, "volatile">;
     startupTimeoutMs: schema<number, number, "defined">;
     maxResponseCharacters: schema<number, number, "defined">;
+    completionEvidenceFloorBytes: schema<number, number, "defined">;
+    signalTimeoutMs: schema<number, number, "defined">;
     completionInputBytes: schema<number, number, "defined">;
     completionMaxTokens: schema<number, number, "defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
@@ -63,6 +66,8 @@ export declare const Config: schema<Schemastery.ObjectS<NoInfer<{
     }>>>, "volatile">;
     startupTimeoutMs: schema<number, number, "defined">;
     maxResponseCharacters: schema<number, number, "defined">;
+    completionEvidenceFloorBytes: schema<number, number, "defined">;
+    signalTimeoutMs: schema<number, number, "defined">;
     completionInputBytes: schema<number, number, "defined">;
     completionMaxTokens: schema<number, number, "defined">;
 }>>, "plain">;

@@ -37,6 +37,8 @@
 import { Context } from '@deepseek-ai/cordis'
 import { CompletionReviews } from './completion-review.ts'
 import { registerDeferredTools } from './deferred-tools.ts'
+import { registerDiscipline, type DisciplineMode, type DisciplineScope } from './discipline.ts'
+import { observeSubagentProviders } from '../subagent-providers.ts'
 import { registerStepUpdates } from './step-updates.ts'
 import { PLAN_PRESET } from '../mode-preset.ts'
 import { startPlanSubagent } from './plan-subagent.ts'
@@ -80,6 +82,28 @@ export interface ClaudeLoopAlignmentConfig {
   planAgentModel: Volatile<string | null>
   /** Which sessions the loop mechanisms apply to: every conversation or long-task mode only. */
   scope: Volatile<'all' | 'long'>
+  /** Global DSH tool & context discipline mode (1.11.0 integration). */
+  disciplineMode: Volatile<DisciplineMode>
+  /** Sessions covered by tool discipline: all primary sessions (active long tasks auto-soften hard caps) or ordinary sessions only. */
+  disciplineScope: Volatile<DisciplineScope>
+  /** Reuse same-turn identical read/grep/glob results when target files are unchanged. */
+  disciplineReadMemory: Volatile<boolean>
+  /** Append a concise runtime statistics footer line to task-oriented replies. */
+  disciplineReplyStats: Volatile<boolean>
+  /** Max tool calls per turn in guard mode (advisory batch hint in advisory mode); 0 disables. */
+  disciplineCallLimit: Volatile<number>
+  /** Cumulative per-turn input token budget in guard mode; 0 disables. */
+  disciplineTurnTokens: Volatile<number>
+  /** Minimum tool-bearing rounds before per-turn input token budget starts enforcing. */
+  disciplineMinRounds: Volatile<number>
+  /** Context token threshold that injects high-cost & compression guidance at turn start; 0 disables. */
+  disciplineContextWarn: Volatile<number>
+  /** Cumulative session tool calls that trigger one path-review checkpoint; 0 disables. */
+  disciplineReviewAt: Volatile<number>
+  /** Cumulative session tool call ceiling in guard mode; 0 disables. */
+  disciplineSessionStop: Volatile<number>
+  /** Allowed budget-denied steps before directly terminating the current turn; 0 disables termination. */
+  disciplineStopAfter: Volatile<number>
   /** Enable Laya completion assessment for primary tasks. */
   layaReviewEnabled: Volatile<boolean>
   /** Legacy setting retained for profile compatibility; non-coding tasks always skip supervision. */
@@ -127,6 +151,17 @@ export interface ClaudeLoopAlignmentInput {
   maxTokensRecoveryLimit?: number
   planAgentModel?: string | null
   scope?: 'all' | 'long'
+  disciplineMode?: DisciplineMode
+  disciplineScope?: DisciplineScope
+  disciplineReadMemory?: boolean
+  disciplineReplyStats?: boolean
+  disciplineCallLimit?: number
+  disciplineTurnTokens?: number
+  disciplineMinRounds?: number
+  disciplineContextWarn?: number
+  disciplineReviewAt?: number
+  disciplineSessionStop?: number
+  disciplineStopAfter?: number
   layaReviewEnabled?: boolean
   layaReviewCodeOnly?: boolean
   confirmPlan?: boolean
@@ -157,6 +192,17 @@ export const Config: z<ClaudeLoopAlignmentInput, ClaudeLoopAlignmentConfig> = z.
   maxTokensRecoveryLimit: z.number().step(1).min(0).default(3).volatile(),
   planAgentModel: z.union([z.string(), z.const(null)]).default(null).volatile(),
   scope: z.union(['all', 'long']).default('long').volatile(),
+  disciplineMode: z.union(['off', 'observe', 'advisory', 'guard']).default('guard').volatile(),
+  disciplineScope: z.union(['all', 'ordinary']).default('all').volatile(),
+  disciplineReadMemory: z.boolean().default(true).volatile(),
+  disciplineReplyStats: z.boolean().default(true).volatile(),
+  disciplineCallLimit: z.number().step(1).min(0).max(10000).default(50).volatile(),
+  disciplineTurnTokens: z.number().step(1).min(0).max(1000000000).default(5000000).volatile(),
+  disciplineMinRounds: z.number().step(1).min(1).max(100).default(3).volatile(),
+  disciplineContextWarn: z.number().step(1).min(0).max(10000000).default(150000).volatile(),
+  disciplineReviewAt: z.number().step(1).min(0).max(100000).default(100).volatile(),
+  disciplineSessionStop: z.number().step(1).min(0).max(100000).default(200).volatile(),
+  disciplineStopAfter: z.number().step(1).min(0).max(20).default(2).volatile(),
   layaReviewEnabled: z.boolean().default(false).volatile(),
   layaReviewCodeOnly: z.boolean().default(true).volatile(),
   confirmPlan: z.boolean().default(false).volatile(),
@@ -177,7 +223,7 @@ export const Config: z<ClaudeLoopAlignmentInput, ClaudeLoopAlignmentConfig> = z.
 })
 
 /** Durable assessment state uses the shared session and projection services. The tool registry is
- * declared so `laya_tasks` and `snip` register after it exists: reading `ctx.get('tools')` during
+ * declared so `loop_tasks` and `snip` register after it exists: reading `ctx.get('tools')` during
  * apply returned undefined whenever this plugin applied first, and registration was skipped silently. */
 export const inject = ['sessions', 'sessionProjections', 'tools', 'systemPrompt']
 
@@ -282,12 +328,6 @@ function planPrompt(instruction: string, perspective: string | undefined): strin
   ].join('\n')
 }
 
-/** Read-only tool names a plan subagent may use. */
-const PLAN_TOOL_ALLOW = [
-  'read', 'glob', 'grep', 'read_image', 'describe_image',
-  'get_goal', 'job_list', 'job_output', 'list_agents',
-]
-
 /** Model-facing result of the snip tool. */
 interface SnipResult {
   removed: number
@@ -381,6 +421,7 @@ export async function apply(ctx: Context, config: ClaudeLoopAlignmentConfig): Pr
 
   const completionReviews = new CompletionReviews(ctx, config)
   registerStepUpdates(ctx)
+  const discipline = registerDiscipline(ctx, config)
   /** Loop mechanisms apply everywhere or only inside an explicit long-task session. */
   const inScope = (agent: Agent | undefined): boolean => {
     // Loop mechanisms and their tools belong to primary sessions, not delegated children.
@@ -396,7 +437,7 @@ export async function apply(ctx: Context, config: ClaudeLoopAlignmentConfig): Pr
     ctx.logger.warn('layaReviewCodeOnly is a legacy setting; non-coding tasks now always skip completion review.')
   }
 
-  const enforced = new Map<string, { turn: number; injected: boolean }>()
+  const enforced = new Map<string, { turn: number; injected: boolean; lastCheckpoint: number }>()
   const budgetTrackers = new Map<string, { continuationCount: number; lastGlobalTurnTokens: number; lastDeltaTokens: number }>()
   const maxTokensTrackers = new Map<string, number>()
 
@@ -470,6 +511,7 @@ export async function apply(ctx: Context, config: ClaudeLoopAlignmentConfig): Pr
   }
 
   // ===== plan_agent tool: Claude Code PLAN_AGENT (read-only architect) =====
+  const providerNames = observeSubagentProviders(ctx)
   const subagents: SubagentRuntime | undefined = ctx.get('subagents')
   if (tools !== undefined && subagents !== undefined) {
     const registerScoped = tools.register.bind(tools) as (definition: ReturnType<typeof defineTool>, options: { when: (context: { agent: Agent }) => boolean }) => () => void
@@ -501,7 +543,7 @@ export async function apply(ctx: Context, config: ClaudeLoopAlignmentConfig): Pr
         const agent = exec.agent
         if (agent === undefined) throw new Error('plan_agent requires an owning agent')
         if (!inScope(agent)) throw new Error('plan_agent 仅在长任务模式可用。')
-        const names = subagents.list()
+        const names = providerNames(subagents)
         if (names.length === 0) throw new Error('no subagent provider is registered')
         let providerName: string | undefined
         for (const candidate of names) {
@@ -563,6 +605,9 @@ export async function apply(ctx: Context, config: ClaudeLoopAlignmentConfig): Pr
     try {
       if (signal.aborted) return await next()
 
+      const disciplineDecision = await discipline.beforeStep(agent, turn, signal)
+      if (disciplineDecision !== undefined) return disciplineDecision
+
       // CC-style pressure management: snip (prune), then optional summary.
       const ratio = inScope(agent) ? await measureRatio(ctx, agent, signal) : undefined
       if (ratio !== undefined) {
@@ -593,21 +638,24 @@ export async function apply(ctx: Context, config: ClaudeLoopAlignmentConfig): Pr
         }
       }
 
-      // CC max_turns budget.
+      let checkpoint: UserMessage | undefined
       if (inScope(agent) && maxToolTurns.get() > 0) {
         const key = String(agent.session.id)
         let state = enforced.get(key)
         if (state === undefined || state.turn !== turn) {
-          state = { turn, injected: false }
+          state = { turn, injected: false, lastCheckpoint: 0 }
           enforced.set(key, state)
         }
         const stats = turnStats.get(String(agent.session.id))
         const toolSteps = stats !== undefined && stats.turn === turn ? stats.toolSteps : 0
-        if (toolSteps >= maxToolTurns.get()) {
+        const interval = maxToolTurns.get()
+        if (completionReviews.enabledFor(agent)) {
+          if (toolSteps - state.lastCheckpoint >= interval) {
+            state.lastCheckpoint = toolSteps
+            checkpoint = userMessage(`[turn budget] ${toolSteps} tool steps used on this item. Submit progress with loop_tasks.taskUpdate before more work.`)
+          }
+        } else if (toolSteps >= interval) {
           if (state.injected) {
-            if (completionReviews.enabledFor(agent)) {
-              throw completionReviews.blocked('The tool budget was exhausted before completion review.')
-            }
             ctx.logger.info(`[claude-loop-alignment] maxToolTurns exceeded (${toolSteps} >= ${maxToolTurns.get()}): rejecting the next step`)
             return { kind: 'reject' }
           }
@@ -621,7 +669,8 @@ export async function apply(ctx: Context, config: ClaudeLoopAlignmentConfig): Pr
       const decision = await next()
       if (decision.kind === 'reject') return decision
       const instruction = completionReviews.instructionFor(agent, decision.messages)
-      return instruction === null ? decision : { ...decision, messages: [...decision.messages, instruction] }
+      if (!instruction && !checkpoint) return decision
+      return { ...decision, messages: [...decision.messages, ...(instruction ? [instruction] : []), ...(checkpoint ? [checkpoint] : [])] }
     } catch (error: unknown) {
       if (completionReviews.isBlocked(error)) throw error
       ctx.logger.warn(`[claude-loop-alignment] pre-step listener error: ${error instanceof Error ? error.stack ?? error.message : String(error)}`)

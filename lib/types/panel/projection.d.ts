@@ -75,6 +75,7 @@ export declare const loopFlowSchema: z.ZodObject<{
             reused: z.ZodBoolean;
             score: z.ZodNullable<z.ZodObject<{
                 rate: z.ZodNumber;
+                signals: z.ZodOptional<z.ZodArray<z.ZodType<import("../reviewer-signals.ts").ReviewSignal, unknown, z.core.$ZodTypeInternals<import("../reviewer-signals.ts").ReviewSignal, unknown>>>>;
                 gap: z.ZodOptional<z.ZodEnum<{
                     missing: "missing";
                     partial: "partial";
@@ -89,6 +90,7 @@ export declare const loopFlowSchema: z.ZodObject<{
             rate: z.ZodNumber;
             confidence: z.ZodNullable<z.ZodNumber>;
             elapsedMs: z.ZodNumber;
+            signals: z.ZodOptional<z.ZodArray<z.ZodType<import("../reviewer-signals.ts").ReviewSignal, unknown, z.core.$ZodTypeInternals<import("../reviewer-signals.ts").ReviewSignal, unknown>>>>;
             dimensions: z.ZodArray<z.ZodObject<{
                 name: z.ZodEnum<{
                     evidence: "evidence";

@@ -2,15 +2,17 @@
 import {Service,type Context} from '@deepseek-ai/cordis'
 import * as include from '@deepseek-ai/cordis-plugin-include'
 import {entryListProblem,type PresetDefinition} from '@deepseek-ai/dsh-agent-preset-registry'
-import {load} from 'js-yaml'
+import {load,type Schema} from 'js-yaml'
 // DSH 0.2.3 parses the entry-list dialect with parseEntryYaml; earlier runtimes only
 // export the schema, so the same plugin build must support both Host versions.
 const dialect:{
  parseEntryYaml?:(content:string)=>unknown
- entryListSchema:typeof include.entryListSchema
+ entryListSchema?:Schema
 }=include
 function parseEntryList(content:string):unknown{
- return dialect.parseEntryYaml?dialect.parseEntryYaml(content):load(content,{schema:dialect.entryListSchema})
+ if(dialect.parseEntryYaml)return dialect.parseEntryYaml(content)
+ if(!dialect.entryListSchema)throw new Error('DSH preset YAML parser is unavailable.')
+ return load(content,{schema:dialect.entryListSchema})
 }
 export const LONG_TASK_PRESET='long-task'
 export const PLAN_PRESET='long-task-plan'

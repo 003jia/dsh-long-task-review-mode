@@ -1,6 +1,9 @@
 /** Primary-model task routing, sequential delivery, per-item review and final requirement assessment. */
 import { Context, Service } from '@deepseek-ai/cordis'
-import { createHash } from 'node:crypto'
+import {receiptText, tail} from './output-excerpt.ts'
+import {signalSchema, gateFailures, signalRepairHint} from '../reviewer-signals.ts'
+import {hostSignals} from './host-signals.ts'
+import {protocolKey, protocolText, PROTOCOL_REMINDER} from './protocol-notice.ts'
 import { resolve } from 'node:path'
 import { z } from 'zod'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -23,12 +26,12 @@ import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { boundPlanSchema, parsePlan, planHash, planTasks, revisedTasks, planTemplate, assertCodingPlan, planScopeHash } from './plan-file.ts'
 import type { BoundPlan } from './plan-file.ts'
 import {hash} from '../artifacts.ts'
-import {runChecks,directCheckRunner,checkEnvironment,checkApprovalPlan,CHECK_OUTPUT_LIMIT,type CheckRunner} from './checks.ts'
+import {runChecks,directCheckRunner,checkEnvironment,checkApprovalPlan,checkOutput,type CheckRunner} from './checks.ts'
 import {codeEvidence} from './evidence.ts'
 import { isPlanningProgram, isPlanPathArgument } from './planning-program.ts'
-import {digest,fingerprint,displayedItems,expandAffected,reopen,passes,DIMENSION_FLOOR} from './task-state.ts'
+import {digest,fingerprint,displayedItems,expandAffected,reopen,passes,DIMENSION_FLOOR,progressKey,slimItems,reviewEvidence} from './task-state.ts'
 import {inBorderlineBand,canArbitrate,arbitrationPassed,type Borderline} from './arbitration.ts'
-import {delegationGuidance} from './delegation.ts'
+import {signalGatesSchema} from '../wire.ts'
 
 type TaskKind = 'coding' | 'non_coding'
 type ReviewMode = 'laya' | 'self' | 'skip'
@@ -42,6 +45,10 @@ interface PreviousWork {
   exception: ReviewState['exception']
 }
 export interface ReviewState {
+  evidenceFormat: 1 | 2
+  signalGates: Record<string, number>
+  protocolKey: string
+  writes: Record<string, number>
   jobId: string | null
   feedback: FeedbackInput | null
   discussing: boolean
@@ -103,7 +110,7 @@ const scoreSchema: z.ZodType<LayaCompletionScore> = z.object({
   gap: z.enum(['missing', 'partial', 'evidence', 'constraints', 'defect', 'none']).optional(), criticalSatisfied: z.boolean().optional(),
   inputBytes: z.number().int().nonnegative().optional(), evidenceTotal: z.number().int().nonnegative().optional(),
   evidenceIncluded: z.number().int().nonnegative().optional(), evidenceDropped: z.number().int().nonnegative().optional(),
-  evidenceExcerpted: z.boolean().optional(),
+  evidenceExcerpted: z.boolean().optional(), signals:z.array(signalSchema).optional(), signalElapsedMs:z.number().nonnegative().optional(),
 })
 const itemSchema: z.ZodType<LayaTaskAssessment> = taskSchema.extend({ fingerprint: z.string(), checksHash: z.string().optional(),
   score: scoreSchema.nullable(), passed: z.boolean(), reason: z.string(), reused: z.boolean() })
@@ -133,6 +140,8 @@ const planNotice = z.object({ turn: z.number().int(), tasks: z.array(taskSchema)
   invalidatedTaskIds: z.array(z.string()).optional(), repairAnalysis: z.string().optional(), overallRepairResolved: z.boolean().optional(),
 })
 const stateSchema: z.ZodType<ReviewState> = z.object({
+  evidenceFormat:z.union([z.literal(1),z.literal(2)]).default(1), signalGates:signalGatesSchema.default({}),
+  protocolKey:z.string().default(''), writes:z.record(z.string(),z.number().int().nonnegative()).default({}),
   feedback:feedbackInput.nullable().default(null), discussing:z.boolean().default(false), revisionPending:z.boolean().default(false),
   jobId:z.string().nullable(),pendingRequirement:z.string().default(''),pendingContext:z.boolean().default(false),threshold:z.number(),
   plan: boundPlanSchema.nullable(), planError: z.string().nullable(),
@@ -179,11 +188,11 @@ function textOf(content: readonly ContentBlock[]): string {
   return content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
 }
 function definition(config: ClaudeLoopAlignmentConfig): ProjectionDefinition<'claudeCompletionReview', ReviewState> {
-  const empty = (): ReviewState => ({ jobId:null,feedback:null,discussing:false,revisionPending:false,pendingRequirement:'',pendingContext:false,threshold:config.layaReviewThreshold.get(),turn: -1, repairs: 0, instructed: false, taskKind: null, reviewMode: null, routingReason: '', contextRequirement: '',
+  const empty = (): ReviewState => ({ evidenceFormat:1, signalGates:{}, protocolKey:'', writes:{}, jobId:null,feedback:null,discussing:false,revisionPending:false,pendingRequirement:'',pendingContext:false,threshold:config.layaReviewThreshold.get(),turn: -1, repairs: 0, instructed: false, taskKind: null, reviewMode: null, routingReason: '', contextRequirement: '',
     previousRequirement: '', previousRequirementIncomplete: false, previousWork: null, requirement: '', requirementIncomplete: false, requiresContextInterpretation: false,
     output: '', outputIncomplete: false, outputSeq: null, calls: {}, receipts: {}, dirtyPaths: [], dirtyPathsIncomplete: false, tasks: [], taskRequirement: '',
     assessments: {}, overallRepair: false, repairAnalysis: null, stalls: 0, lastRepairKey: '', reviews: [], plan: null, planError: null, borderline: null, arbitrated: [], exception: null })
-  return { key: 'claudeCompletionReview', stateVersion: 10, stateSchema, init: empty,
+  return { key: 'claudeCompletionReview', stateVersion: 11, stateSchema, init: empty,
     apply(state, event) {
       const entry = readFeedback(event)
       if (entry && entry.jobId === state.jobId) {
@@ -208,11 +217,13 @@ function definition(config: ClaudeLoopAlignmentConfig): ProjectionDefinition<'cl
         const input = state.feedback && job.implementation?.feedbackId===state.feedback.id ? state.feedback : null
         const inherit = !job.implementation && job.inputTurn === state.turn
         return {...empty(), turn:state.turn, jobId:job.jobId, threshold:job.threshold ?? state.threshold,
+          evidenceFormat:job.evidenceFormat ?? 1, signalGates:job.signalGates ?? {},
           ...(input ? {requirement:input.text, requiresContextInterpretation:input.context, requirementIncomplete:input.incomplete} :
             inherit ? {requirement:state.pendingRequirement.slice(0,config.layaReviewRequirementCharacters),
             requiresContextInterpretation:state.pendingContext,requirementIncomplete:state.pendingRequirement.length>config.layaReviewRequirementCharacters} : {})}
       }
       switch (event.type) {
+        case 'compaction/summary': case 'compaction/prune': return {...state, protocolKey:'', instructed:false}
         case 'turn/start': if(state.jobId!==null)return {...state,turn:event.data.turn,pendingRequirement:'',pendingContext:false,output:'',outputSeq:null,outputIncomplete:false,instructed:false}
           return { ...empty(), turn: event.data.turn, reviews: state.reviews,
           previousRequirement: state.reviewMode === 'laya' || state.reviewMode === 'self' ? state.requirement : state.previousRequirement,
@@ -230,11 +241,11 @@ function definition(config: ClaudeLoopAlignmentConfig): ProjectionDefinition<'cl
               requirementIncomplete:state.requirementIncomplete || joined.length>config.layaReviewRequirementCharacters}
           }
           if(source.kind==='long-task-state'&&source.job&&typeof source.job==='object'&&'jobId' in source.job){
-            const job=source.job as {jobId:string|null;threshold:number}
-            if(job.jobId!==null&&job.jobId!==state.jobId)return {...empty(),turn:state.turn,jobId:job.jobId,threshold:job.threshold}
+            const job=source.job
+            if(job.jobId!==null&&job.jobId!==state.jobId)return {...empty(),turn:state.turn,jobId:job.jobId,threshold:job.threshold,evidenceFormat:job.evidenceFormat ?? 1,signalGates:job.signalGates ?? {}}
             return state
           }
-          if (source.kind === 'laya-task-protocol') return { ...state, instructed: true }
+          if (source.kind === 'laya-task-protocol') return { ...state, instructed: true, protocolKey: source.key ?? state.protocolKey }
           if (source.kind === 'laya-task-list') {
             const parsed = planNotice.safeParse(source)
             if (!parsed.success || parsed.data.turn !== state.turn) return state
@@ -268,7 +279,12 @@ function definition(config: ClaudeLoopAlignmentConfig): ProjectionDefinition<'cl
             const review = parsed.data
             if (review.turn !== state.turn) return { ...state, reviews: [...state.reviews, review].slice(-config.layaReviewHistoryEntries) }
             const assessments = { ...state.assessments }
-            for (const item of review.items ?? []) if (item.score !== null) assessments[item.id] = item
+            for (const item of review.items ?? []) {
+              if (!item.score) continue
+              const retained = assessments[item.id]
+              assessments[item.id] = item.score.json === '' && retained?.fingerprint === item.fingerprint && retained.score
+                ? {...item,score:{...item.score,json:retained.score.json}} : item
+            }
             // A borderline record is not a repair; only a real failure changes the stall key.
             const repair = review.progressKey !== undefined && review.outcome !== 'borderline'
             const borderline = review.outcome === 'borderline' && review.stage === 'overall'
@@ -312,13 +328,18 @@ function definition(config: ClaudeLoopAlignmentConfig): ProjectionDefinition<'cl
           if (!call || name === 'loop_tasks' || /laya_(tasks|predict|route|status)/.test(name)) return { ...state, calls }
           const failed = event.data.message.isError === true || event.data.error !== undefined
           const raw = textOf(event.data.message.content)
-          const receipt = `${name}: ${failed ? 'ERROR' : 'OK'}\n` + raw.slice(0, config.layaReviewReceiptCharacters)
-            + (raw.length > config.layaReviewReceiptCharacters ? '\n[excerpt; full receipt not included]' : '')
+          const receipt = receiptText(name, failed, raw, config.layaReviewReceiptCharacters, state.evidenceFormat)
           const entries: [string, string][] = [...Object.entries(state.receipts), [String(event.seq), receipt]]
           const recent = new Set(entries.slice(-config.layaReviewReceiptEntries).map(([key]) => key))
           const referenced = new Set(state.tasks.flatMap(task => task.evidenceIds))
           const paths = failed ? state.dirtyPaths : [...new Set([...state.dirtyPaths, ...call?.paths ?? []])]
-          return { ...state, calls, dirtyPaths: paths.slice(-config.layaReviewReceiptEntries),
+          let writes = state.writes
+          if (!failed && call.paths.length) {
+            const byRecency = new Map(Object.entries(writes))
+            for (const path of call.paths) { byRecency.delete(path); byRecency.set(path,event.seq) }
+            writes = Object.fromEntries([...byRecency].slice(-config.layaReviewReceiptEntries))
+          }
+          return { ...state, calls, writes, dirtyPaths: paths.slice(-config.layaReviewReceiptEntries),
             dirtyPathsIncomplete: state.dirtyPathsIncomplete || paths.length > config.layaReviewReceiptEntries,
             receipts: Object.fromEntries(entries.filter(([key]) => recent.has(key) || referenced.has(key))) }
         }
@@ -348,14 +369,14 @@ export class CompletionReviews extends Service {
   }
   /** @param session - session whose review projection is read. @returns the current review state, when registered. */
   reviewOf(session: import('@deepseek-ai/dsh-session').Session): ReviewState | undefined {
-    return this.handle?.stateOf(session)
+    return this.handle ? this.handle.stateOf?.(session) ?? this.ctx.sessionProjections.stateOf(session,'claudeCompletionReview') as ReviewState : undefined
   }
   /**
    * Read Laya history without presenting primary-model self reports as Laya judgments.
    * @returns recent Laya decisions, newest first.
    */
   list(): LayaCompletionReview[] {
-    return this.ctx.sessions.list().flatMap(session => this.handle?.stateOf(session)?.reviews ?? [])
+    return this.ctx.sessions.list().flatMap(session => this.reviewOf(session)?.reviews ?? [])
       .filter(review => review.reviewer !== 'primary').sort((a, b) => b.at - a.at).slice(0, this.config.layaReviewHistoryEntries)
   }
   /**
@@ -380,7 +401,7 @@ export class CompletionReviews extends Service {
     return this.ctx.get('longTasks')?.active(agent) === true && agent.session.header.origin !== 'subagent' && (agent.session.header.delegationDepth ?? 0) === 0
   }
   private state(agent: Agent): ReviewState {
-    const state = this.handle?.stateOf(agent.session)
+    const state = this.reviewOf(agent.session)
     if (state === undefined) throw this.blocked('The task projection is unavailable.')
     return state
   }
@@ -452,9 +473,6 @@ export class CompletionReviews extends Service {
     // DSH's fs tools take `file_path`; older harnesses used `path`. Both must recognize a direct plan.md repair.
     return isPlanPathArgument(args, accepts)
   }
-  private reconcile(agent: Agent): ReviewState {
-    return this.state(agent)
-  }
   /**
    * Request one semantic route decision from the primary model, and publish related source invalidation before the next step.
    * @param agent - primary task owner.
@@ -464,8 +482,8 @@ export class CompletionReviews extends Service {
   instructionFor(agent: Agent, _messages: readonly UserMessage[]): UserMessage | null {
     if(agent.session.header.origin==='subagent' || agent.session.header.delegationDepth || !this.ctx.get('longTasks')?.toolVisible(agent))return null
     const state=this.state(agent),job=this.ctx.longTasks.state(agent.session)
-    if(state.instructed)return null
     if(job.mode==='long' && state.feedback) {
+      if(state.instructed)return null
       const current={phase:job.phase,reason:job.reason,goal:state.plan?.document.goal ?? state.requirement,
         scope:state.plan?.document.scope, awaitingPlanConfirmation:job.planAwaitingConfirmation,
         tasks:displayedItems(state,state.threshold).map(item=>({id:item.id,title:item.title,approved:item.passed}))}
@@ -473,26 +491,13 @@ export class CompletionReviews extends Service {
         content:[{type:'text',text:'Briefly tell the user your next action in assistant text before the feedback tool call. '+feedbackInstruction(state.feedback,current)}]})
     }
     if(state.discussing || !this.primary(agent))return null
-    const header='The user selected Long Task Mode. Before the first tool call, write your next action in visible assistant text in the user’s language, then call the tool in that same response. The host owns the durable job and freezes the independent-acceptance switch for this job. '
-    const branch=job.route==='pending'
-      ?'First analyze the actual human request. Declare loop_tasks({kind:"coding" or "non_coding",reason:"your semantic justification"}) before execution. This decision is whether the request concerns code, not whether it is simple or complex. Implementation, debugging, code reading and code review are coding; pure chat, writing and non-code research are non_coding. Do not call Laya/Jev for classification. Non-code work answers normally without a mandatory plan or acceptance. For code the host chooses independent acceptance or primary self-review from the saved user switch. '
-      :job.route==='non_coding'
-      ?(job.nonCodingMode==='direct'
-        ?'This is non-code work. Answer normally and use tools as needed. Do not create a mandatory plan.md or request model acceptance. '
-        :job.nonCodingMode==='selfCheck'
-        ?'This is non-code work with primary self-review. Declare an ordered plan via loop_tasks.tasks, deliver each item, submit explicit selfReview for each completed item and for the overall final candidate. Do not call Laya/Jev or create plan.md. '
-        :'This is non-code work with independent acceptance. Create plan.md in the exact returned claude-loop-plan/v1 format using taskType opinion items, import planPath, then submit taskUpdate for each item for the selected reviewer. Opinion items need no execution receipts. ')
-      :!job.reviewEnabled
-      ?'Independent acceptance is disabled for this code job. Declare an ordinary ordered plan via loop_tasks.tasks, execute it and submit explicit selfReview for each completed item, then the overall final candidate. A fixed plan.md is not required. Do not call Laya/Jev or label self-review as independent approval. '
-      :'Independent acceptance is enabled for this code job. First create plan.md in the exact returned claude-loop-plan/v1 format and import planPath. It defines overall goal, scope, fixed task IDs, dependencies, deliverables, evidence, exception and revision rules. Execution tasks declare real affectedPaths and receipts. The selected Laya/Jev reviewer assesses only the current item, then the overall request. Plan implementation first: every execution task must change code or files, or run a real verification command. Do not create a diagnosis-only execution task; record analysis in the item result or declare it as an opinion task. Before a valid plan, only reads/searches and writing plan.md (or restricted planning run_code) are allowed. Recoverable errors retry within budget; record plan changes with reason and affected IDs; blockers pause explicitly. '
-    const shared='Read loop_tasks for the saved route, currentTaskId, receipts and plan template. Continue the same unfinished job across compaction and turns; never resend approved items. Submit taskUpdate only for the current item; preserve earlier results, evidence, scores and criteria. Changed accepted files require separate targeted revalidation with reasons. No automatic fallback, threshold reductions, permission changes or unrequested external actions.'
-    const implementation = job.implementation && state.plan === null && state.tasks.length === 0
-      ? 'This is a fresh task. Use the actual follow-up and any referenced plan. For a bare continuation after completion, take the next agreed task from the conversation or ask what to do next if none was agreed. '
-        + `If the chosen review mode uses a file, create revision 1 at ${job.implementation.planPath} and import that path. Preserve the previous plan. `
-      : ''
-    const revision = state.revisionPending ? 'The human changed this unfinished job. Update the existing plan before further execution. For a file plan keep its path, advance one revision and list the affected task IDs and reason. For self review resubmit the ordered tasks. Keep unchanged approvals. ' : ''
-    const delegation=delegationGuidance({enabled:job.autoDelegate,maxDelegates:job.maxDelegates})
-    return createUserMessage({source:{kind:'laya-task-protocol',form:'notice',summary:'Long task routing and plan protocol'},content:[{type:'text',text:header+implementation+revision+branch+shared+(delegation?' '+delegation:'')}]})
+    const input = { jobId:job.jobId ?? '', route:job.route, nonCodingMode:job.nonCodingMode, reviewEnabled:job.reviewEnabled,
+      implementationPlanPath:job.implementation?.planPath ?? null, fresh:!!job.implementation && state.plan===null && state.tasks.length===0,
+      revisionPending:state.revisionPending, delegation:{enabled:job.autoDelegate,maxDelegates:job.maxDelegates} }
+    const key=protocolKey(input), repeat=key===state.protocolKey
+    if(state.instructed && repeat)return null
+    return createUserMessage({source:{kind:'laya-task-protocol',form:'notice',summary:'Long task routing and plan protocol',key},
+      content:[{type:'text',text:repeat ? PROTOCOL_REMINDER : protocolText(input)}]})
   }
 
   /**
@@ -519,14 +524,13 @@ export class CompletionReviews extends Service {
     })
     // Older runtimes ignore the optional admission argument and retain the presentation filter.
     const register = tools.register.bind(tools) as (definition: ReturnType<typeof defineTool>, options: { when: (context: { agent: Agent }) => boolean }) => () => void
-    for (const name of ['loop_tasks', 'laya_tasks']) register(defineTool({ name, description:
+    register(defineTool({ name:'loop_tasks', description:
       'Read the durable task route, plan, current item and receipts. '
       + 'When a human feedback notice is pending, decide it using feedback first. Only the decision is applied in that call. '
       + 'Submit taskUpdate for currentTaskId only; the host retains all other results and approvals. '
       + 'First declare coding/non_coding with a reason. The Host freezes the user-selected independent-acceptance switch: code uses the saved Laya/Jev/subagent reviewer when enabled, or primary selfReview when disabled; non-code follows the saved non-code mode (direct answer, self-check or independent opinion review). '
       + 'In independent-review mode create a valid plan.md and import planPath before execution; tasks and acceptance criteria are derived only from that file. '
-      + 'After an overall failure, map the gap to affectedTaskIds/new tasks using overallRepair before resubmission. '
-      + 'laya_tasks is a compatibility alias; prefer loop_tasks.',
+      + 'After an overall failure, map the gap to affectedTaskIds/new tasks using overallRepair before resubmission.',
     parameters: {
       feedback:{type:'object',additionalProperties:false,description:'Interpret the pending real human feedback in a separate call.',properties:{
         id:{type:'string',required:true,description:'feedbackId supplied in the latest feedback notice.'},
@@ -602,7 +606,7 @@ export class CompletionReviews extends Service {
       }
       if (!this.primary(agent)) throw new Error('loop_tasks requires an active primary agent.')
       await this.ctx.longTasks.before(agent,exec.signal)
-      let state = this.reconcile(agent)
+      let state = this.state(agent)
       if(args.taskUpdate!==undefined||args.tasks!==undefined)this.ctx.longTasks.assertUnchanged(agent)
       const view = z.enum(['summary', 'full']).parse(args.view ?? 'summary')
       const hasProgress = args.tasks !== undefined || args.taskUpdate !== undefined
@@ -754,14 +758,14 @@ export class CompletionReviews extends Service {
         }
       }
       // Reject accidental full-list rewrites before recording any new plan or review.
-      // Actual code/plan invalidation still reopens the affected dependency chain.
+      // A caller explicitly names every item that must reopen.
       for (const item of displayedItems(state, state.threshold)) {
         const task = tasks.find(task => task.id === item.id)
         if (item.passed && !affected.has(item.id) && task !== undefined && fingerprint(task, state.receipts) !== item.fingerprint) {
           throw new Error(`Approved task ${item.id} is immutable. Submit only the current item using taskUpdate; prior results and scores are preserved. For actual changes, invalidateTaskIds or revise plan.md separately.`)
         }
       }
-      // Revising an unapproved submission invalidates its cached judgment and dependencies.
+      // An edited submission invalidates its own cached judgment.
       const changedApproved = state.tasks.filter(old => state.assessments[old.id] !== undefined
           && tasks.some(task => task.id === old.id && fingerprint(task, state.receipts) !== fingerprint(old, state.receipts)))
         .map(task => task.id)
@@ -870,8 +874,8 @@ export class CompletionReviews extends Service {
     const review: LayaCompletionReview = { sessionId: agent.session.id, turn: state.turn, attempt: state.repairs, at: Date.now(),
       outputSeq: state.outputSeq, threshold: state.threshold, maxRepairs: this.config.layaReviewMaxRepairs.get(),
       outcome, error, requirement: this.judgingRequirement(state), output: candidate ?? state.output,
-      evidence: [...new Set(state.tasks.flatMap(task => task.evidenceIds))].flatMap(id => state.receipts[id] === undefined ? [] : [`[${id}] ${state.receipts[id]}`]),
-      score, policy: 'task-items-v2', stage, items, passedItems, totalItems: state.tasks.length, reviewer,
+      evidence: reviewEvidence(state.tasks,state.receipts,assessedTaskIds),
+      score, policy: 'task-items-v2', stage, items:slimItems(items,assessedTaskIds), passedItems, totalItems: state.tasks.length, reviewer,
       assessedTaskIds, currentTaskId: items.find(item => !item.passed)?.id ?? null, repairAnalysis: state.repairAnalysis,
       ...(progressKey === undefined ? {} : { progressKey }), stalled, ...(arbitration ? { arbitration: true } : {}) }
     const receipt = `[Claude loop ${arbitration ? 'primary-model borderline arbitration' : reviewer === 'primary' ? 'primary-model self review' : reviewer.toUpperCase()+' review'}] ${passedItems}/${items.length} items passed; `
@@ -893,7 +897,8 @@ export class CompletionReviews extends Service {
   /** Shell/approval-backed runner; direct execution remains only when the composition has no shell service. */
   private checkRunner(agent: Agent): CheckRunner {
     const shell = this.ctx.get('shell')
-    if (shell === undefined) return directCheckRunner
+    const format = this.state(agent).evidenceFormat
+    if (shell === undefined) return (command,cwd,signal) => directCheckRunner(command,cwd,signal,format)
     const approval = this.ctx.get('approval')
     const jobId = this.ctx.longTasks.state(agent.session).jobId ?? ''
     let cached = this.approvedChecks.get(agent)
@@ -915,7 +920,7 @@ export class CompletionReviews extends Service {
       const result = await execution.result()
       const raw = (result.stdout?.text ?? '') + (result.stderr?.text ?? '')
       return { command, exitCode: result.exitCode ?? null,
-        output: raw.slice(0, CHECK_OUTPUT_LIMIT) + (raw.length > CHECK_OUTPUT_LIMIT ? '\n[output truncated]' : ''), timedOut: result.timedOut }
+        output: checkOutput(raw,format), timedOut: result.timedOut }
     }
   }
   private async runItemChecks(agent: Agent, item: LayaTaskAssessment, signal: AbortSignal): Promise<string[] | null> {
@@ -925,7 +930,7 @@ export class CompletionReviews extends Service {
     if (!cwd) throw new Error('任务缺少工作目录，无法运行 plan.md 声明的确定性检查。')
     const results = await runChecks(cwd, commands, signal, this.checkRunner(agent))
     const label = (result: { command: string; exitCode: number | null; timedOut: boolean; denied?: string }) => result.denied !== undefined ? `denied (${result.denied})` : `exit ${result.exitCode ?? (result.timedOut ? 'timeout' : 'signal')}`
-    const lines = results.map(result => `[check] ${result.command} → ${label(result)}\n${result.output}`)
+    const lines = results.map(result => `[check] ${result.command} → ${label(result)}\n${this.state(agent).evidenceFormat===2 ? tail(result.output,400) : result.output}`)
     const denied = results.filter(result => result.denied !== undefined)
     if (denied.length > 0) throw new Error('Plan checks cannot run under the current approval policy ('
       + denied.map(result => `${result.command}: ${label(result)}`).join('; ')
@@ -959,7 +964,7 @@ export class CompletionReviews extends Service {
     if (item.taskType === 'opinion') return []
     const cited = item.evidenceIds.map(id => state.receipts[id] ?? '[unavailable]')
     const code = this.codeAllowed(agent) && (item.affectedPaths?.length ?? 0) > 0
-      ? await codeEvidence(agent.session.header.cwd ?? '', item.affectedPaths ?? [], signal) : ''
+      ? await codeEvidence(agent.session.header.cwd ?? '', item.affectedPaths ?? [], signal, state.evidenceFormat===2 ? this.ctx.longTasks.state(agent.session).startedAt : undefined) : ''
     const checks = this.codeAllowed(agent) ? checkEvidence
       : checkEvidence.map(line => line.split('\n')[0] + '\n[check output withheld by code-evidence policy]')
     // Keep the cited execution results visible even when a large source excerpt fills the byte budget.
@@ -972,7 +977,7 @@ export class CompletionReviews extends Service {
     const cited = [...new Set(items.flatMap(item => item.evidenceIds))]
     const paths = [...new Set(items.flatMap(item => item.affectedPaths ?? []))]
     const code = this.codeAllowed(agent) && paths.length > 0
-      ? await codeEvidence(agent.session.header.cwd ?? '', paths, signal) : ''
+      ? await codeEvidence(agent.session.header.cwd ?? '', paths, signal, state.evidenceFormat===2 ? this.ctx.longTasks.state(agent.session).startedAt : undefined) : ''
     const overview = items.map(item => `${item.id} ${item.title} [receipts: ${item.evidenceIds.join(', ')}]`).join('\n')
     return ['[Items submitted for overall review]\n' + overview,
       ...items.map(item => `${item.id} ${item.title}: ${item.requirement}\nDelivered: ${item.result}\n`
@@ -1006,7 +1011,7 @@ export class CompletionReviews extends Service {
       const checkEvidence=await this.runItemChecks(agent,item,signal)
       if(checkEvidence===null)return
       this.ctx.longTasks.attempt(agent,hash({id,requirement:item.requirement,files:prepared.files,...item.taskType==='opinion'?{content:item.result}:{},receipts:item.evidenceIds.map(id=>state.receipts[id]??'')}))
-      const score = await evaluator.evaluate(agent, { taskType:item.taskType, requirement: item.requirement, output: item.result,
+      let score = await evaluator.evaluate(agent, { taskType:item.taskType, requirement: item.requirement, output: item.result,
         evidence: await this.itemEvidence(agent,state,item,checkEvidence,signal),
         critical: item.critical === true }, AbortSignal.any([signal, AbortSignal.timeout(this.config.layaReviewTimeoutMs.get())]))
       signal.throwIfAborted()
@@ -1016,13 +1021,20 @@ export class CompletionReviews extends Service {
         || latest.turn !== state.turn || submitted === undefined || fingerprint(submitted, latest.receipts) !== item.fingerprint) {
         throw new Error(changed ?? 'The plan or submitted result changed during assessment; resubmit the current task.')
       }
-      const passed = passes(score, state.threshold, item.critical === true)
+      const job=evaluator.state(agent.session)
+      if (job.signalMode!=='off' && item.taskType!=='opinion') {
+        const observed=hostSignals({cwd:job.cwd,affectedPaths:item.affectedPaths ?? [],evidenceIds:item.evidenceIds,
+          planPaths:state.tasks.flatMap(task=>task.affectedPaths ?? []),receipts:state.receipts,writes:state.writes})
+        if(observed.length)score={...score,signals:[...score.signals ?? [],...observed]}
+      }
+      const passed = passes(score, state.threshold, item.critical === true, DIMENSION_FLOOR, state.signalGates)
+      const failedSignals = gateFailures(score.signals,state.signalGates)
       const weakDimension = !passed && score.rate * 100 >= state.threshold
         && (item.critical !== true || score.criticalSatisfied === true)
-      if(passed)await this.ctx.longTasks.accept(agent,prepared,score.rate,signal)
+      if(passed)await this.ctx.longTasks.accept(agent,score.signals?.length ? {...prepared,signals:score.signals} : prepared,score.rate,signal)
       this.ctx.longTasks.verdict(agent,passed)
       items[index] = { ...item, checksHash: digest(item.checks ?? []), score, passed, reused: false,
-        reason: passed ? 'Approved against this item and cited receipts.' : weakDimension
+        reason: passed ? 'Approved against this item and cited receipts.' : failedSignals.length && passes(score,state.threshold,item.critical === true) ? signalRepairHint(failedSignals) : weakDimension
           ? `A rubric dimension (coverage, constraints or evidence) is below the ${DIMENSION_FLOOR * 100}% floor. Repair that dimension and resubmit this item.`
           : item.critical === true && score.criticalSatisfied !== true
           ? 'A mandatory acceptance criterion is not substantiated. Repair it and resubmit this item.' : gaps[score.gap ?? 'none'] }
@@ -1107,8 +1119,8 @@ export class CompletionReviews extends Service {
   }
   private continueTask(agent: Agent, stage: 'tasks' | 'overall', items: LayaTaskAssessment[], score: LayaCompletionScore | null,
     message: string, error: string | null = null, arbitration = false): boolean {
-    const state = this.state(agent), key = digest({ stage, items: items.map(item => item.fingerprint),
-      ...(stage === 'overall' ? { candidate: state.output } : {}) })
+    const state = this.state(agent), key = progressKey({stage,fingerprints:items.map(item=>item.fingerprint),
+      ...(stage==='overall'?{candidate:state.output}:{}), lastReceipt:Math.max(0,...Object.keys(state.receipts).map(Number))})
     const limit = this.config.layaReviewMaxRepairs.get(), stallLimit = this.config.layaReviewStallRounds.get()
     const stalls = key === state.lastRepairKey ? state.stalls + 1 : 0
     const stalled = stallLimit > 0 && stalls >= stallLimit
@@ -1155,7 +1167,7 @@ export class CompletionReviews extends Service {
     await this.ctx.longTasks.before(agent,signal)
     // Scoring must see the current bytes even when this turn was already verified at its first step.
     await this.ctx.longTasks.verifyChanges(agent,signal)
-    let state = this.reconcile(agent)
+    let state = this.state(agent)
     if (state.turn !== turn) throw this.blocked('Task state does not match this turn.')
     if (state.taskKind === 'non_coding' && state.reviewMode === 'skip'){this.ctx.longTasks.completed(agent);return false}
     if (state.exception?.kind === 'blocked') throw this.blocked(`Task ${state.exception.taskId}: ${state.exception.summary}`)
@@ -1228,7 +1240,8 @@ export class CompletionReviews extends Service {
       || currentItems.length !== items.length || currentItems.some((item, index) => !item.passed || item.fingerprint !== items[index]?.fingerprint)) {
       throw this.blocked(changed ?? 'The accepted plan changed during overall assessment; reapprove affected tasks first.')
     }
-    if (passes(score, state.threshold, true)) {
+    const failedSignals = gateFailures(score.signals,state.signalGates)
+    if (passes(score, state.threshold, true, DIMENSION_FLOOR, state.signalGates)) {
       await this.ctx.longTasks.before(agent,signal)
       // Re-hash accepted deliverables immediately before publishing the pass; the turn-level
       // check may be stale by the time the judge returns.
@@ -1242,7 +1255,7 @@ export class CompletionReviews extends Service {
     // failed overall rate inside the configured band may be re-examined once by the primary model.
     const job = this.ctx.longTasks.state(agent.session), margin = job.reviewerArbitration ? job.reviewerArbitrationMargin : 0
     const rate = score.rate * 100, boundaryFailure = score.criticalSatisfied !== true || rate < state.threshold
-    if (boundaryFailure && inBorderlineBand({ rate, threshold: state.threshold, margin })) {
+    if (!failedSignals.length && boundaryFailure && inBorderlineBand({ rate, threshold: state.threshold, margin })) {
       this.record(agent, 'overall', items, score, 'borderline', [], null, state.output, this.arbitrationKey(state))
       return this.continueTask(agent, 'overall', items, null,
         `Overall completion ${(score.rate * 100).toFixed(1)}% is inside the ±${margin} point boundary band around the ${state.threshold}% threshold. `
@@ -1251,6 +1264,6 @@ export class CompletionReviews extends Service {
     }
     this.ctx.longTasks.verdict(agent,false)
     return this.continueTask(agent, 'overall', items, score,
-      `Overall gap: ${gaps[score.gap ?? 'none']}. Analyze the original scope, identify affected task IDs or append missing tasks through overallRepair, then repair and reapprove those items.`)
+      `Overall gap: ${failedSignals.length && passes(score,state.threshold,true) ? signalRepairHint(failedSignals) : gaps[score.gap ?? 'none']}. Analyze the original scope, identify affected task IDs or append missing tasks through overallRepair, then repair and reapprove those items.`)
   }
 }

@@ -1,4 +1,5 @@
 /** Host-owned reviewer selection, credential references, bounded Jev HTTP requests and read-only subagent review. */
+import {observeSubagentProviders} from './subagent-providers.ts'
 import {Service,type Context} from '@deepseek-ai/cordis'
 import {credentialRef} from '@deepseek-ai/dsh-credentials'
 import {randomUUID} from 'node:crypto'
@@ -30,7 +31,8 @@ export class Reviewers extends Service {
  private testResult:ReviewerView['test']=null
  private error:string|null=null
  private errorBackend:'laya'|'jev'|'subagent'|null=null
- constructor(ctx:Context,private config:Config){super(ctx,'reviewers')}
+ private readonly providerNames: ReturnType<typeof observeSubagentProviders>
+ constructor(ctx:Context,private config:Config){super(ctx,'reviewers');this.providerNames=observeSubagentProviders(ctx)}
  async* [Service.init]():AsyncGenerator<()=>void,void,void>{yield ()=>{this.lifetime.abort();this.checking?.abort()}}
  selection():ReviewerSelection{return reviewerSelectionSchema.parse(this.config.reviewer.get())}
  async view():Promise<ReviewerView>{
@@ -52,7 +54,7 @@ export class Reviewers extends Service {
  private subagentTarget(selection:ReviewerSelection):{runtime:SubagentRuntime;name:string;provider:SubagentProvider}{
   const runtime=this.ctx.get('subagents')
   if(!runtime)throw new Error('子代理服务未加载，无法使用子智能体评审。')
-  const names=runtime.list(),configured=selection.subagentProvider.trim()
+  const names=this.providerNames(runtime,selection.subagentProvider.trim()),configured=selection.subagentProvider.trim()
   const name=configured!==''?configured:names.find(candidate=>this.subagentCapable(runtime.getProvider(candidate)))??names[0]
   if(name===undefined)throw new Error('尚未注册子代理提供方，请在子代理设置中添加。')
   const provider=runtime.getProvider(name)
@@ -67,7 +69,7 @@ export class Reviewers extends Service {
  private subagentStatus(selection:ReviewerSelection):{phase:'ready'|'unconfigured'|'failed';error:string|null}{
   const runtime=this.ctx.get('subagents')
   if(!runtime)return {phase:'failed',error:'子代理服务未加载。'}
-  if(selection.subagentProvider.trim()===''&&runtime.list().length===0)return {phase:'unconfigured',error:'尚未注册子代理提供方，请在子代理设置中添加。'}
+  if(selection.subagentProvider.trim()===''&&this.providerNames(runtime,selection.subagentProvider.trim()).length===0)return {phase:'unconfigured',error:'尚未注册子代理提供方，请在子代理设置中添加。'}
   try{this.subagentTarget(selection);return {phase:'ready',error:null}}
   catch(error){return {phase:'failed',error:error instanceof Error?error.message:String(error)}}
  }

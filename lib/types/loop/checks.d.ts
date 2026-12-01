@@ -27,8 +27,9 @@ export declare function checkApprovalPlan(sandboxMode: string | undefined, polic
  * @returns the minimal environment entries present on this host.
  */
 export declare function checkEnvironment(): Record<string, string>;
+export declare function checkOutput(output: string, format: 1 | 2): string;
 /** Direct fallback used only when the deployment composes no shell executor. */
-export declare const directCheckRunner: CheckRunner;
+export declare const directCheckRunner: (command: string, cwd: string, signal: AbortSignal, format?: 1 | 2) => Promise<CheckResult>;
 /**
  * Run declared shell commands sequentially in the job workspace.
  * @param cwd - session working directory the plan was written for.

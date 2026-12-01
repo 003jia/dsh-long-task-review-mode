@@ -1,5 +1,6 @@
 /** Shared, strict operator contract. Mode changes never originate from model tools. */
 import { z } from 'zod';
+import type { ReviewSignal } from './reviewer-signals.ts';
 import { type ReviewerView, type ReviewerSelection } from './reviewer-wire.ts';
 import type { RemoteResult, TypertRemoteContribution, TypertRemoteNamespace } from '@deepseek-ai/dsh-typert-protocol';
 export declare const PACKAGE = "@deepseek-ai/dsh-long-task";
@@ -19,11 +20,37 @@ export declare const loopSettingsSchema: z.ZodObject<{
         all: "all";
         long: "long";
     }>;
+    disciplineMode: z.ZodEnum<{
+        off: "off";
+        observe: "observe";
+        advisory: "advisory";
+        guard: "guard";
+    }>;
+    disciplineScope: z.ZodEnum<{
+        all: "all";
+        ordinary: "ordinary";
+    }>;
+    disciplineReadMemory: z.ZodBoolean;
+    disciplineReplyStats: z.ZodBoolean;
+    disciplineCallLimit: z.ZodNumber;
+    disciplineTurnTokens: z.ZodNumber;
+    disciplineMinRounds: z.ZodNumber;
+    disciplineContextWarn: z.ZodNumber;
+    disciplineReviewAt: z.ZodNumber;
+    disciplineSessionStop: z.ZodNumber;
+    disciplineStopAfter: z.ZodNumber;
     layaReviewMaxRepairs: z.ZodNumber;
     layaReviewTimeoutMs: z.ZodNumber;
     layaReviewStallRounds: z.ZodNumber;
 }, z.core.$strict>;
 export type LoopSettings = z.infer<typeof loopSettingsSchema>;
+export declare const signalModeSchema: z.ZodEnum<{
+    off: "off";
+    observe: "observe";
+    gate: "gate";
+}>;
+export type SignalMode = z.infer<typeof signalModeSchema>;
+export declare const signalGatesSchema: z.ZodRecord<z.ZodString, z.ZodNumber>;
 export declare const requestSchema: z.ZodDiscriminatedUnion<[z.ZodObject<{
     op: z.ZodLiteral<"status">;
     sessionId: z.ZodString;
@@ -47,6 +74,12 @@ export declare const requestSchema: z.ZodDiscriminatedUnion<[z.ZodObject<{
 }, z.core.$strict>, z.ZodObject<{
     op: z.ZodLiteral<"saveReviewPolicy">;
     enabled: z.ZodOptional<z.ZodBoolean>;
+    reviewerSignals: z.ZodOptional<z.ZodEnum<{
+        off: "off";
+        observe: "observe";
+        gate: "gate";
+    }>>;
+    reviewerSignalGates: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodNumber>>;
     nonCodingMode: z.ZodOptional<z.ZodEnum<{
         direct: "direct";
         selfCheck: "selfCheck";
@@ -121,6 +154,25 @@ export declare const requestSchema: z.ZodDiscriminatedUnion<[z.ZodObject<{
             all: "all";
             long: "long";
         }>>;
+        disciplineMode: z.ZodOptional<z.ZodEnum<{
+            off: "off";
+            observe: "observe";
+            advisory: "advisory";
+            guard: "guard";
+        }>>;
+        disciplineScope: z.ZodOptional<z.ZodEnum<{
+            all: "all";
+            ordinary: "ordinary";
+        }>>;
+        disciplineReadMemory: z.ZodOptional<z.ZodBoolean>;
+        disciplineReplyStats: z.ZodOptional<z.ZodBoolean>;
+        disciplineCallLimit: z.ZodOptional<z.ZodNumber>;
+        disciplineTurnTokens: z.ZodOptional<z.ZodNumber>;
+        disciplineMinRounds: z.ZodOptional<z.ZodNumber>;
+        disciplineContextWarn: z.ZodOptional<z.ZodNumber>;
+        disciplineReviewAt: z.ZodOptional<z.ZodNumber>;
+        disciplineSessionStop: z.ZodOptional<z.ZodNumber>;
+        disciplineStopAfter: z.ZodOptional<z.ZodNumber>;
         layaReviewMaxRepairs: z.ZodOptional<z.ZodNumber>;
         layaReviewTimeoutMs: z.ZodOptional<z.ZodNumber>;
         layaReviewStallRounds: z.ZodOptional<z.ZodNumber>;
@@ -158,6 +210,7 @@ export interface FileRecord {
     bytes: number;
 }
 export interface Acceptance {
+    signals?: ReviewSignal[] | undefined;
     jobId: string;
     taskId: string;
     at: number;
@@ -185,6 +238,9 @@ export interface JobBudget {
     warned80: boolean;
 }
 export interface JobState {
+    evidenceFormat: 1 | 2;
+    signalMode: SignalMode;
+    signalGates: Record<string, number>;
     route: 'pending' | 'coding' | 'non_coding';
     planConfirmed: boolean;
     planAwaitingConfirmation: boolean;
@@ -250,6 +306,8 @@ export interface Snapshot {
         error: string | null;
     };
     settings: {
+        reviewerSignals: SignalMode;
+        reviewerSignalGates: Record<string, number>;
         independentReview: boolean;
         confirmPlan: boolean;
         nonCodingMode: 'direct' | 'selfCheck' | 'independent';

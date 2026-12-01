@@ -4,10 +4,10 @@ import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import test from 'node:test'
 import vm from 'node:vm'
+import { dshSource } from '../scripts/dsh-source.mjs'
 import { presets } from '../src/client/presets.ts'
 
-if (!process.env.DSH_SOURCE) throw new Error('Set DSH_SOURCE to a built DSH source workspace for the desktop UI tests')
-const require = createRequire(resolve(process.env.DSH_SOURCE, 'packages/client/web/package.json'))
+const require = createRequire(resolve(dshSource, 'packages/client/web/package.json'))
 
 function makeJob(overrides = {}) {
   return {
@@ -140,16 +140,21 @@ async function setupUiEnv(t) {
   })
 
   let client
+  const downloads=[]
+  dom.window.document.addEventListener('click',event=>{if(event.target?.download)event.preventDefault()})
   const raf = cb => setTimeout(() => cb(Date.now()), 0)
   const caf = id => clearTimeout(id)
   dom.window.__ModuleLoader__ = { load(value) { client = value.factory(require) } }
   dom.window.requestAnimationFrame = raf
   dom.window.cancelAnimationFrame = caf
   vm.runInNewContext(readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8'), {
+    Blob, URL:{createObjectURL(blob){downloads.push(blob);return 'blob:fixture'},revokeObjectURL(){}},
     window: dom.window,
     document: dom.window.document,
     navigator: dom.window.navigator,
     HTMLElement: dom.window.HTMLElement,
+    HTMLButtonElement: dom.window.HTMLButtonElement,
+    HTMLInputElement: dom.window.HTMLInputElement,
     Element: dom.window.Element,
     Node: dom.window.Node,
     SVGElement: dom.window.SVGElement,
@@ -216,7 +221,7 @@ async function setupUiEnv(t) {
       longTasks: {
         async request(req) {
           requests.push(structuredClone(req))
-          if (req.op === 'settings') return { ok: true, value: snapshot() }
+          if (req.op === 'saveLoop') Object.assign(state.loop, req.loop)
           return { ok: true, value: snapshot() }
         },
       },
@@ -238,8 +243,44 @@ async function setupUiEnv(t) {
   }
 
   await client.apply(ctx)
-  return { React, render, fireEvent, waitFor, within, dom, headerSlots, PanelComponent, panelInject, SettingsComponent, settingsInject, dictionaries, requests, openedTabs, state }
+  return { downloads, React, render, fireEvent, waitFor, within, dom, headerSlots, PanelComponent, panelInject, SettingsComponent, settingsInject, dictionaries, requests, openedTabs, state }
 }
+
+test('running sibling calls do not show the unresolved-action warning', async t => {
+ const env=await setupUiEnv(t),job=makeJob({phase:'active',pendingCalls:['live']})
+ const flow=makeFlow({phase:'tools',endedAt:null,steps:[{number:1,startedAt:1000,endedAt:null,finishReason:'tool-calls',tools:[{id:'live',name:'subagent',status:'running',startedAt:1000,endedAt:null}]}]})
+ const props={sessionId:'pending-ui',useProjection:key=>key==='long-task-job'?job:key==='claude-loop-flow'?flow:undefined,useSession:select=>select({openState:'ready'}),useSessionStatus:select=>select(new Map()),useTabInfo:()=>({tab:{actions:{close(){}}}}),...env.panelInject(),t:key=>env.dictionaries.loopFlow.zh[key]}
+ const view=env.render(env.React.createElement(env.PanelComponent,props))
+ assert.ok(!view.queryByRole('alert'),'live calls are not uncertain history')
+ assert.ok(!view.queryByRole('button',{name:'我已核查不确定动作'}))
+ job.pendingCalls.push('prior')
+ view.rerender(env.React.createElement(env.PanelComponent,props))
+ assert.ok(view.getByRole('alert'))
+ assert.ok(view.getByRole('button',{name:'我已核查不确定动作'}))
+ job.pendingCalls=['live'];job.phase='paused'
+ view.rerender(env.React.createElement(env.PanelComponent,props))
+ assert.ok(view.getByRole('alert'),'a stale live-looking projection after reload does not hide a paused unresolved action')
+})
+
+test('Markdown exports preserve accepted signals, current failed signals and future names', async t => {
+  const env=await setupUiEnv(t)
+  const acceptedSignal={name:'consistency',source:'laya',rate:.8,confidence:.7}
+  const unknown={name:'future-signal',source:'laya',rate:.2,confidence:null}
+  const job=makeJob({phase:'done',acceptances:[{taskId:'T1',result:'Done',evidenceIds:['1'],score:.9,paths:['a.ts'],signals:[acceptedSignal]}]})
+  const flow=makeFlow({jobId:job.jobId,tasks:[{id:'T1',title:'First',result:'Done',evidenceIds:['1']},{id:'T2',title:'Second',result:'Needs repair',evidenceIds:['2']}],
+    reviews:[{stage:'tasks',items:[{id:'T2',title:'Second',result:'Needs repair',evidenceIds:['2'],score:{rate:.3,signals:[unknown]}}]}]})
+  const view=env.render(env.React.createElement(env.PanelComponent,{
+    sessionId:'export', useProjection:key=>key==='long-task-job'?job:key==='claude-loop-flow'?flow:undefined,
+    useSession:select=>select({openState:'ready'}),useSessionStatus:select=>select(new Map()),
+    useTabInfo:()=>({tab:{actions:{close(){}}}}),...env.panelInject(),t:key=>env.dictionaries.loopFlow.zh[key],
+  }))
+  env.fireEvent.click(view.getByRole('button',{name:'查看明细'}))
+  env.fireEvent.click(env.within(view.getByRole('dialog')).getByRole('button',{name:'导出报告'}))
+  assert.equal(env.downloads.length,1)
+  const report=await env.downloads[0].text()
+  assert.match(report,/T1[\s\S]*言证一致: 80%/)
+  assert.match(report,/T2[\s\S]*future-signal: 20%/)
+})
 
 test('session header registers a single split capsule and routes forms/confirmations through Modal dialogs', async t => {
   const env = await setupUiEnv(t)
@@ -326,13 +367,13 @@ test('LoopPanel collapses long approved checklists, renders rubric dimensions an
   const fiveAcceptances = Array.from({ length: 5 }, (_, idx) => ({
     jobId: 'job-cockpit-1', taskId: `T${idx + 1}`, at: 2000, fingerprint: `fp${idx}`, result: 'ok', evidenceIds: ['10'], score: 0.88, paths: ['a.ts'], files: [],
   }))
-  const job = makeJob({ acceptances: fiveAcceptances })
+  const job = makeJob({ acceptances: fiveAcceptances, signalGates: {consistency: 0.5} })
   const flow = makeFlow({
     tasks: tenTasks,
     reviews: [{
       seq: 20, turn: 2, step: 1, attempt: 0, at: 3000, threshold: 70, maxRepairs: 3, outcome: 'repair', error: 'Coverage below floor',
       stage: 'overall', reviewer: 'laya',
-      score: { rate: 0.68, confidence: 0.9, elapsedMs: 120, dimensions: [{ name: 'coverage', rate: 0.45 }, { name: 'constraints', rate: 0.8 }, { name: 'evidence', rate: 0.75 }] },
+      score: { rate: 0.68, confidence: 0.9, elapsedMs: 120, signals: [{name:'consistency',source:'laya',rate:0.2,confidence:0.8},{name:'future-signal',source:'laya',rate:0.9,confidence:null}], dimensions: [{ name: 'coverage', rate: 0.45 }, { name: 'constraints', rate: 0.8 }, { name: 'evidence', rate: 0.75 }] },
     }],
   })
 
@@ -353,6 +394,10 @@ test('LoopPanel collapses long approved checklists, renders rubric dimensions an
   assert.match(currentLi.textContent, /进行中/)
   assert.ok(view.getByText('Coverage below floor'), 'specific review error is visible')
   assert.ok(view.getByText('45.0%'), 'dimension score is rendered')
+  const row = view.getByText('言证一致').closest('[data-gated]')
+  assert.ok(row?.hasAttribute('data-low'))
+  assert.match(row.textContent, /20%/)
+  assert.ok(view.getByText('future-signal'))
 
   view.unmount()
 
@@ -406,4 +451,37 @@ test('Settings shows only active backend, enables Laya in one click and reports 
   env.fireEvent.click(view.getByRole('button', { name: '重新连接' }))
   await env.waitFor(() => assert.match(view.getByRole('alert').textContent, /Laya executable missing/))
   assert.equal(view.queryByText('本地服务已重新连接'), null)
+})
+
+test('Settings exposes Claude Loop global DSH discipline modes, toggles and budget fields with progressive disclosure', async t => {
+  const env = await setupUiEnv(t)
+  const view = env.render(env.React.createElement(env.SettingsComponent, {
+    ...env.settingsInject(),
+    t: key => env.dictionaries.longTask.zh[key],
+  }))
+
+  await view.findByText('全局工具与额度纪律（DSH 整体调控）')
+  const guardTab = view.getByRole('tab', { name: '硬护栏' })
+  assert.equal(guardTab.getAttribute('aria-selected'), 'true', 'defaults to 1.11.0 hard guard mode')
+
+  const statsSwitch = view.getByLabelText(/在任务回复末尾附上运行统计行/)
+  assert.equal(statsSwitch.getAttribute('aria-checked') ?? String(statsSwitch.checked), 'true', 'reply stats enabled by default')
+
+  const tokenInput = view.getByLabelText('单轮累计输入 Token 预算（0 为关闭）')
+  assert.equal(tokenInput.value, '5000000')
+  env.fireEvent.change(tokenInput, { target: { value: '3000000' } })
+  env.fireEvent.blur(tokenInput)
+  await env.waitFor(() => assert.deepEqual(env.requests.at(-1), { op: 'saveLoop', loop: { disciplineTurnTokens: 3000000 } }))
+
+  // Switch to observe: stats toggle stays visible, read-memory & call-limit fields hide
+  env.fireEvent.click(view.getByRole('tab', { name: '仅观测' }))
+  await env.waitFor(() => assert.deepEqual(env.requests.at(-1), { op: 'saveLoop', loop: { disciplineMode: 'observe' } }))
+  assert.ok(view.getByLabelText(/在任务回复末尾附上运行统计行/))
+  assert.equal(view.queryByLabelText('单轮工具调用上限（0 为不限）'), null)
+
+  // Switch to off: all sub-controls collapse cleanly
+  const offTabs = view.getAllByRole('tab', { name: '关闭' })
+  env.fireEvent.click(offTabs.at(-1))
+  await env.waitFor(() => assert.deepEqual(env.requests.at(-1), { op: 'saveLoop', loop: { disciplineMode: 'off' } }))
+  assert.equal(view.queryByLabelText(/在任务回复末尾附上运行统计行/), null)
 })

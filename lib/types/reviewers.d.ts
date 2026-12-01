@@ -1,4 +1,3 @@
-/** Host-owned reviewer selection, credential references, bounded Jev HTTP requests and read-only subagent review. */
 import { Service, type Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { Config } from './index.ts';
@@ -18,6 +17,7 @@ export declare class Reviewers extends Service {
     private testResult;
     private error;
     private errorBackend;
+    private readonly providerNames;
     constructor(ctx: Context, config: Config);
     [Service.init](): AsyncGenerator<() => void, void, void>;
     selection(): ReviewerSelection;

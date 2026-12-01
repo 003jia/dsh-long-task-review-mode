@@ -35,6 +35,8 @@ declare function createGroups(editor: SettingsEditor, snapshot: Snapshot, laya: 
         nonCodingMode: "direct" | "selfCheck" | "independent";
         reviewerArbitration: boolean;
         reviewerArbitrationMargin: number;
+        reviewerSignals: "off" | "observe" | "gate";
+        reviewerSignalGates: Record<string, number>;
     }>;
     delegation: SaveGroup<{
         autoDelegate: boolean;
@@ -65,6 +67,17 @@ declare function createGroups(editor: SettingsEditor, snapshot: Snapshot, laya: 
         maxTokensRecoveryLimit: number;
         planAgentModel: string | null;
         scope: "all" | "long";
+        disciplineMode: "off" | "observe" | "advisory" | "guard";
+        disciplineScope: "all" | "ordinary";
+        disciplineReadMemory: boolean;
+        disciplineReplyStats: boolean;
+        disciplineCallLimit: number;
+        disciplineTurnTokens: number;
+        disciplineMinRounds: number;
+        disciplineContextWarn: number;
+        disciplineReviewAt: number;
+        disciplineSessionStop: number;
+        disciplineStopAfter: number;
         layaReviewMaxRepairs: number;
         layaReviewTimeoutMs: number;
         layaReviewStallRounds: number;

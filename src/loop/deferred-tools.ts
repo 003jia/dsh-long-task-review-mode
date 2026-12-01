@@ -49,7 +49,7 @@ export async function registerDeferredTools(ctx: Context, enabled: Volatile<bool
       return state
     },
   })
-  const selected = (agent: Agent): string[] => selectionHandle.stateOf(agent.session)?.names ?? []
+  const selected = (agent: Agent): string[] => (selectionHandle.stateOf?.(agent.session) ?? ctx.sessionProjections.stateOf(agent.session,'claudeToolSelection') as Selection).names ?? []
   /** Agents carrying a deny restriction applied by this plugin. */
   const gated = new Set<Agent>()
   /** Primary agents whose declarations this plugin reconciles when tools change. */

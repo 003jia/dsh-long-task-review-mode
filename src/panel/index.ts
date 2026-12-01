@@ -28,7 +28,7 @@ export const Config = schema.object({
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
   await ctx.sessionProjections.register({
-    key: 'claude-loop-flow', stateSchema: loopFlowSchema, stateVersion: 5,
+    key: 'claude-loop-flow', stateSchema: loopFlowSchema, stateVersion: 6,
     init: emptyLoopFlow, apply: (state, event) => foldLoopFlow(state, event, config.maxSteps, config.maxReviews),
     wire: { viewSchema: loopFlowSchema, view: state => state },
   })

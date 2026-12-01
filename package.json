@@ -1,8 +1,8 @@
 {
   "name": "@deepseek-ai/dsh-long-task",
-  "version": "0.5.0",
+  "version": "0.6.2",
   "type": "module",
-  "description": "Long Task Mode for DeepSeek Harness. Run a plan item by item, inspect test evidence, and resume unfinished work.",
+  "description": "DSH 长任务自主审查 / Long Task Review: plan.md, Laya & Jev, durable progress and recovery",
   "license": "Apache-2.0",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
@@ -74,5 +74,10 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/003jia/dsh-long-task-review-mode.git"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.2.0",
+    "acorn": "8.18.0",
+    "zod": "4.4.3"
   }
 }

@@ -44,13 +44,12 @@ function stateFor(request: LayaCompletionRequest, candidate: string, evidence: r
 }
 
 /** Largest truncated entry (plus marker) that still fits the remaining budget. */
-function fitEntry(request: LayaCompletionRequest, candidate: string, kept: readonly string[], entry: string,
-  budgetBytes: number, mandatory: boolean): string | null {
+function fitEntry(entry: string, jsonBytes: number): string | null {
   let low = 0, high = Buffer.byteLength(entry, 'utf8'), best: string | null = null
   while (low <= high) {
     const middle = Math.floor((low + high) / 2)
     const sliced = truncateUtf8(entry, middle) + EVIDENCE_MARKER
-    if (bytes(stateFor(request, candidate, [...kept, sliced], true, mandatory)) <= budgetBytes) {
+    if (bytes(sliced) <= jsonBytes) {
       best = sliced
       low = middle + 1
     } else {
@@ -60,21 +59,54 @@ function fitEntry(request: LayaCompletionRequest, candidate: string, kept: reado
   return best
 }
 
+/** Allocate minimum excerpts in order, then spend remaining bytes in the same order. */
+function packWithFloor(evidence: readonly string[], available: number, floor: number): string[] {
+  const kept: string[] = []
+  for (const entry of evidence) {
+    const prefix = truncateUtf8(entry, floor)
+    const minimum = prefix === entry || bytes(entry) <= bytes(prefix + EVIDENCE_MARKER) ? entry : prefix + EVIDENCE_MARKER
+    const space = available - (kept.length > 0 ? 1 : 0) // JSON array comma
+    if (bytes(minimum) > space) {
+      const fitted = fitEntry(entry, space)
+      if (fitted !== null) {
+        kept.push(fitted)
+        available = space - bytes(fitted)
+      }
+      break
+    }
+    kept.push(minimum)
+    available = space - bytes(minimum)
+  }
+  for (let i = 0; i < kept.length && available > 0; i++) {
+    const entry = evidence[i]!, previous = kept[i]!
+    if (previous === entry) continue
+    const space = bytes(previous) + available
+    const next = bytes(entry) <= space ? entry : fitEntry(entry, space)
+    if (next !== null) {
+      kept[i] = next
+      available = space - bytes(next)
+    }
+  }
+  return kept
+}
+
 /**
  * Pack requirement, candidate and evidence into the local model's byte budget.
  * The requirement is the contract and is never truncated: an oversized requirement fails
  * closed. Evidence keeps the caller's priority order and is packed first, because checks
  * and diffs are the independent signal; the candidate summary takes the remaining bytes and
- * is shortened with an explicit marker. Later evidence is dropped rather than redistributed.
+ * is shortened with an explicit marker. The optional evidence floor reserves a small
+ * excerpt per receipt before spending the rest in priority order.
  * @param request - requirement, candidate and evidence in priority order.
  * @param budgetBytes - complete JSON state budget.
  * @returns the assembled state and exact packing statistics.
  */
-export function packCompletionState(request: LayaCompletionRequest, budgetBytes: number): PackedCompletionState {
+export function packCompletionState(request: LayaCompletionRequest, budgetBytes: number, floorBytes = 0): PackedCompletionState {
+  budgetBytes = Math.min(7000, budgetBytes)
   const mandatory = request.critical === true
   const evidenceTotal = request.evidence.length
   const requirementBytes = bytes(stateFor(request, '', [], false, mandatory))
-  if (requirementBytes > budgetBytes) {
+  if (!(requirementBytes <= budgetBytes)) {
     const error = new Error('The requirement exceeds the local Laya input budget. Shorten the plan item requirement; it was not truncated.')
     error.name = 'LayaRequirementBudgetExceeded'
     throw error
@@ -84,14 +116,16 @@ export function packCompletionState(request: LayaCompletionRequest, budgetBytes:
   // Short candidates leave the rest for evidence, including UTF-8 and JSON escaping.
   const candidateBytes = bytes(request.output) - bytes('')
   const evidenceBudget = budgetBytes - Math.min(candidateBytes, Math.floor((budgetBytes - requirementBytes) / 4))
-  const kept: string[] = []
-  let excerpted = false
-  for (const entry of request.evidence) {
+  const floor = Math.min(1000, Math.floor(floorBytes))
+  const kept: string[] = floor > 0 ? packWithFloor(request.evidence, evidenceBudget - requirementBytes, floor) : []
+  let excerpted = floor > 0 && (kept.length < evidenceTotal || kept.some((entry, i) => entry !== request.evidence[i]))
+  if (!(floor > 0)) for (const entry of request.evidence) {
     if (bytes(stateFor(request, '', [...kept, entry], excerpted, mandatory)) <= evidenceBudget) {
       kept.push(entry)
       continue
     }
-    const fitted = fitEntry(request, '', kept, entry, evidenceBudget, mandatory)
+    const used = bytes(stateFor(request, '', kept, true, mandatory)) + (kept.length > 0 ? 1 : 0)
+    const fitted = fitEntry(entry, evidenceBudget - used)
     if (fitted !== null) kept.push(fitted)
     excerpted = true
     break

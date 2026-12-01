@@ -3,6 +3,14 @@ import { useEffect, useState } from 'react'
 import type { LoopFlow } from '../panel/types.ts'
 import type { BudgetLimits, JobState } from '../wire.ts'
 
+/** Live calls in the current step are pending, not unresolved actions from a stopped run. */
+export function hasUncertainActions(job: JobState, flow: LoopFlow | undefined): boolean {
+  const live = job.phase === 'active' && flow?.jobId === job.jobId && flow.endedAt === null
+    ? new Set(flow.steps.filter(step => step.endedAt === null).flatMap(step => step.tools.filter(tool => tool.status === 'running').map(tool => tool.id)))
+    : new Set<string>()
+  return job.pendingCalls.some(id => !live.has(id))
+}
+
 /** Tick once per second only while a live timer is needed; zero overhead while idle. */
 export function useLiveNow(enabled: boolean): number {
   const [now, setNow] = useState(() => Date.now())
@@ -85,6 +93,8 @@ export function formatReviewerSummary(
   return job.resolvedReviewerModel ? `Laya · ${job.resolvedReviewerModel}` : 'Laya'
 }
 
+type AcceptanceSignals = readonly import('../reviewer-signals.ts').ReviewSignal[] | undefined
+
 export interface ReportLabels {
   heading: string
   jobId: string
@@ -100,6 +110,8 @@ export interface ReportLabels {
   changesHeading: string
   reasonHeading: string
   pathsLabel: string
+  signalHeading?: string
+  signalName?: (name: string) => string
 }
 
 /** Build a localized Markdown acceptance report for the current job. */
@@ -126,6 +138,10 @@ export function buildAcceptanceReport(
     `- ${labels.tokens}: ${totalTokens.toLocaleString('en-US')}${limits ? ` / ${limits.modelTokens.toLocaleString('en-US')}` : ''}`,
     `- ${labels.assessments}: ${job.assessments}${limits ? ` / ${limits.assessments}` : ''}`,
   ]
+  function addSignals(signals: AcceptanceSignals) {
+    for (const signal of signals ?? []) lines.push(`  - ${labels.signalName?.(signal.name) ?? signal.name}: ${Math.round(signal.rate * 100)}%`)
+  }
+  const reviews = (!flow?.jobId || flow.jobId === job.jobId) ? [...(flow?.reviews ?? [])].reverse() : []
   if (job.reason) lines.push(`- ${labels.reasonHeading}: ${job.reason}`)
   lines.push('', `## ${labels.acceptedHeading} (${job.acceptances.length})`, '')
   if (job.acceptances.length === 0) {
@@ -136,7 +152,19 @@ export function buildAcceptanceReport(
       const title = titles.get(item.taskId)
       const pathText = item.paths.length > 0 ? ` (${labels.pathsLabel}: ${item.paths.join(', ')})` : ''
       lines.push(`- **${item.taskId}**${title ? ` · ${title}` : ''}: ${(item.score * 100).toFixed(1)}%${pathText}`)
+      const matched = reviews.flatMap(review => review.items ?? []).find(row => row.id === item.taskId && row.passed && row.result === item.result
+        && row.score?.rate === item.score && JSON.stringify(row.evidenceIds) === JSON.stringify(item.evidenceIds))
+      addSignals(item.signals ?? matched?.score?.signals)
     }
+  }
+  const unaccepted = (flow?.tasks ?? []).filter(task => !job.acceptances.some(item => item.taskId === task.id))
+  const pending = unaccepted.map(task => reviews.flatMap(review => review.items ?? []).find(row => row.id === task.id
+    && row.result === task.result && JSON.stringify(row.evidenceIds) === JSON.stringify(task.evidenceIds))).filter(row => row?.score?.signals?.length)
+  const overall = reviews.find(review => review.stage === 'overall')?.score?.signals
+  if (pending.length || overall?.length) {
+    lines.push('', `## ${labels.signalHeading ?? 'Acceptance signals'}`, '')
+    for (const row of pending) if (row) { lines.push(`- **${row.id}** · ${row.title}`); addSignals(row.score?.signals) }
+    if (overall?.length) { lines.push(`- ${labels.heading}`); addSignals(overall) }
   }
   if (job.changes.length > 0) {
     lines.push('', `## ${labels.changesHeading}`, '')

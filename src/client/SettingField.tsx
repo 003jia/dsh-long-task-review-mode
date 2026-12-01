@@ -120,7 +120,7 @@ export function Edit({ value, change, type = 'text', name, group, t, ...input }:
           {...input}
           className={css.controlInput}
           type={type}
-          required={type === 'number' || input.required}
+          required={input.required ?? type === 'number'}
           value={draft ?? value}
           aria-invalid={invalid ? true : undefined}
           aria-describedby={draft !== null ? hint : undefined}

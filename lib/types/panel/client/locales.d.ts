@@ -1,5 +1,6 @@
-/** Copy for the right-sidebar Long-Task cockpit, stages and completion reviews. */
 export declare const en: {
+    readonly signalReports: "Acceptance signals";
+    readonly signalMinimum: "Minimum";
     readonly title: "Long Task Mode";
     readonly guideDesc: "Inspect the long-task plan, live progress, budgets and acceptance results";
     readonly toggle: "Open long-task progress";
@@ -171,6 +172,16 @@ export declare const en: {
     readonly gap_constraints: "A requirement or constraint is not met.";
     readonly gap_defect: "The evidence shows a defect or failed operation.";
     readonly gap_none: "Below the threshold; inspect this requirement and its evidence.";
+    readonly signal_correctness: string;
+    readonly signal_verification: string;
+    readonly signal_consistency: string;
+    readonly signal_closure: string;
+    readonly signal_scope: string;
+    readonly signal_accuracy: string;
+    readonly signal_actionability: string;
+    readonly signal_freshness: string;
+    readonly signal_receiptHealth: string;
+    readonly signal_outOfScope: string;
 };
 /** Simplified Chinese copy for the Long-Task cockpit. */
 export declare const zh: Record<keyof typeof en, string>;

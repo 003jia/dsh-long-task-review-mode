@@ -1,5 +1,8 @@
 # Interface tour for 0.5.0
 
+**v0.6.2** adds reviewer signals under Settings → Long Task Mode → Model Review. With Observe enabled, item and overall signals appear in the cockpit and exported reports. The screenshots below show the 0.5.0 example.
+
+
 There are two items in this plan. The first has passed. Where does the second stand? [中文](interface.md) · [Hands-on example](examples/two-modules/README.en.md)
 
 ![The 0.5.0 header and sidebar show T1 approved and T2 in progress](images/long-task-en.png)

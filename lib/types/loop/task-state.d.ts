@@ -10,17 +10,21 @@ export declare const DIMENSION_FLOOR = 0.5;
  * Apply the acceptance policy to one score. Legacy cached scores predate dimension recording
  * and keep their original rate + critical decision.
  */
-export declare function passes(score: LayaCompletionScore | null, threshold: number, critical: boolean | undefined, floor?: number): boolean;
+export declare function passes(score: LayaCompletionScore | null, threshold: number, critical: boolean | undefined, floor?: number, gates?: Readonly<Record<string, number>>): boolean;
 /** Merge declared tasks with cached assessments, reusing a judgment only when its fingerprint and checks are unchanged. */
 export declare function displayedItems(state: ReviewState, threshold: number): LayaTaskAssessment[];
-/**
- * Expand reopened ids to every task that depends on them, transitively.
- * Reopening T1 must also reopen T2 that depends on T1, otherwise a stale pass
- * would survive a change to its prerequisite.
- * @param tasks - authoritative task list.
- * @param ids - directly invalidated task ids.
- * @returns the directly invalidated ids plus all transitive dependents.
- */
+/** Reopen only the named items. Shared-file changes are surfaced separately for revalidation. */
 export declare function expandAffected(tasks: readonly LayaTaskItem[], ids: readonly string[]): Set<string>;
 /** Reset the named items to pending while preserving every other item. */
 export declare function reopen(tasks: readonly LayaTaskItem[], ids: ReadonlySet<string>): LayaTaskItem[];
+/** Count recorded tool work when deciding whether repeated stops represent a stall. */
+export declare function progressKey(input: {
+    stage: 'tasks' | 'overall';
+    fingerprints: readonly string[];
+    candidate?: string | undefined;
+    lastReceipt: number;
+}): string;
+/** The original event already contains the raw model output for each previously assessed item. */
+export declare function slimItems(items: readonly LayaTaskAssessment[], assessedIds: readonly string[]): LayaTaskAssessment[];
+/** Keep the evidence cited by this event's assessments once, in plan and citation order. */
+export declare function reviewEvidence(tasks: readonly LayaTaskItem[], receipts: Readonly<Record<string, string>>, assessedIds: readonly string[]): string[];

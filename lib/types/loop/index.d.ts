@@ -34,6 +34,7 @@
  * @module @deepseek-ai/dsh-claude-loop-alignment
  */
 import { Context } from '@deepseek-ai/cordis';
+import { type DisciplineMode, type DisciplineScope } from './discipline.ts';
 import type { Volatile } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 /** Plugin name, also the message source tag. */
@@ -60,6 +61,28 @@ export interface ClaudeLoopAlignmentConfig {
     planAgentModel: Volatile<string | null>;
     /** Which sessions the loop mechanisms apply to: every conversation or long-task mode only. */
     scope: Volatile<'all' | 'long'>;
+    /** Global DSH tool & context discipline mode (1.11.0 integration). */
+    disciplineMode: Volatile<DisciplineMode>;
+    /** Sessions covered by tool discipline: all primary sessions (active long tasks auto-soften hard caps) or ordinary sessions only. */
+    disciplineScope: Volatile<DisciplineScope>;
+    /** Reuse same-turn identical read/grep/glob results when target files are unchanged. */
+    disciplineReadMemory: Volatile<boolean>;
+    /** Append a concise runtime statistics footer line to task-oriented replies. */
+    disciplineReplyStats: Volatile<boolean>;
+    /** Max tool calls per turn in guard mode (advisory batch hint in advisory mode); 0 disables. */
+    disciplineCallLimit: Volatile<number>;
+    /** Cumulative per-turn input token budget in guard mode; 0 disables. */
+    disciplineTurnTokens: Volatile<number>;
+    /** Minimum tool-bearing rounds before per-turn input token budget starts enforcing. */
+    disciplineMinRounds: Volatile<number>;
+    /** Context token threshold that injects high-cost & compression guidance at turn start; 0 disables. */
+    disciplineContextWarn: Volatile<number>;
+    /** Cumulative session tool calls that trigger one path-review checkpoint; 0 disables. */
+    disciplineReviewAt: Volatile<number>;
+    /** Cumulative session tool call ceiling in guard mode; 0 disables. */
+    disciplineSessionStop: Volatile<number>;
+    /** Allowed budget-denied steps before directly terminating the current turn; 0 disables termination. */
+    disciplineStopAfter: Volatile<number>;
     /** Enable Laya completion assessment for primary tasks. */
     layaReviewEnabled: Volatile<boolean>;
     /** Legacy setting retained for profile compatibility; non-coding tasks always skip supervision. */
@@ -106,6 +129,17 @@ export interface ClaudeLoopAlignmentInput {
     maxTokensRecoveryLimit?: number;
     planAgentModel?: string | null;
     scope?: 'all' | 'long';
+    disciplineMode?: DisciplineMode;
+    disciplineScope?: DisciplineScope;
+    disciplineReadMemory?: boolean;
+    disciplineReplyStats?: boolean;
+    disciplineCallLimit?: number;
+    disciplineTurnTokens?: number;
+    disciplineMinRounds?: number;
+    disciplineContextWarn?: number;
+    disciplineReviewAt?: number;
+    disciplineSessionStop?: number;
+    disciplineStopAfter?: number;
     layaReviewEnabled?: boolean;
     layaReviewCodeOnly?: boolean;
     confirmPlan?: boolean;
@@ -126,7 +160,7 @@ export interface ClaudeLoopAlignmentInput {
 }
 export declare const Config: z<ClaudeLoopAlignmentInput, ClaudeLoopAlignmentConfig>;
 /** Durable assessment state uses the shared session and projection services. The tool registry is
- * declared so `laya_tasks` and `snip` register after it exists: reading `ctx.get('tools')` during
+ * declared so `loop_tasks` and `snip` register after it exists: reading `ctx.get('tools')` during
  * apply returned undefined whenever this plugin applied first, and registration was skipped silently. */
 export declare const inject: string[];
 /**

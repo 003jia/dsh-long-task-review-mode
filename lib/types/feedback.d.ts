@@ -4,8 +4,8 @@ import { type Session, type SessionEvent } from '@deepseek-ai/dsh-session';
 export declare const feedbackDecision: z.ZodObject<{
     id: z.ZodString;
     action: z.ZodEnum<{
-        new: "new";
         continue: "continue";
+        new: "new";
         revise: "revise";
         discuss: "discuss";
     }>;
@@ -38,8 +38,8 @@ declare const feedbackRecord: z.ZodDiscriminatedUnion<[z.ZodObject<{
     decision: z.ZodObject<{
         id: z.ZodString;
         action: z.ZodEnum<{
-            new: "new";
             continue: "continue";
+            new: "new";
             revise: "revise";
             discuss: "discuss";
         }>;

@@ -50,6 +50,7 @@ export interface LayaView {
 }
 /** Text and recorded tool evidence supplied by the completion policy. */
 export interface LayaCompletionRequest {
+    signals?: 'observe' | 'gate' | undefined;
     requirement: string;
     output: string;
     evidence: string[];
@@ -80,6 +81,8 @@ export interface LayaTaskItem {
 export type LayaGap = 'missing' | 'partial' | 'evidence' | 'constraints' | 'defect' | 'none';
 /** Each ordinal score is normalized to a share of the five-level rubric. */
 export interface LayaCompletionScore {
+    signals?: import('../reviewer-signals.ts').ReviewSignal[] | undefined;
+    signalElapsedMs?: number | undefined;
     rate: number;
     dimensions: {
         name: 'coverage' | 'constraints' | 'evidence';
@@ -205,6 +208,7 @@ declare module '@deepseek-ai/dsh-llm' {
         };
         'laya-task-protocol': {
             kind: 'laya-task-protocol';
+            key?: string;
         };
         'laya-assessment-start': {
             kind: 'laya-assessment-start';

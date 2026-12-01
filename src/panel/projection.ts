@@ -1,3 +1,4 @@
+import {signalSchema} from '../reviewer-signals.ts'
 import {readJobRecord} from '../job-record.ts'
 /** Pure execution fold; streaming token deltas never republish the projection. */
 import { z } from 'zod'
@@ -15,11 +16,11 @@ const reviewFields = z.object({
   reviewer: z.enum(['laya', 'jev', 'subagent', 'primary']).optional(),
   passedItems: z.number().int().nonnegative().optional(), totalItems: z.number().int().nonnegative().optional(),
   items: z.array(taskFields.extend({ passed: z.boolean(), reason: z.string(), reused: z.boolean(),
-    score: z.object({ rate: z.number().min(0).max(1), gap: z.enum(['missing', 'partial', 'evidence', 'constraints', 'defect', 'none']).optional() }).nullable(),
+    score: z.object({ rate: z.number().min(0).max(1), signals: z.array(signalSchema).optional(), gap: z.enum(['missing', 'partial', 'evidence', 'constraints', 'defect', 'none']).optional() }).nullable(),
   })).optional(),
   score: z.object({
     rate: z.number().min(0).max(1), confidence: z.number().min(0).max(1).nullable(),
-    elapsedMs: z.number().nonnegative(),
+    elapsedMs: z.number().nonnegative(), signals: z.array(signalSchema).optional(),
     dimensions: z.array(z.object({ name: z.enum(['coverage', 'constraints', 'evidence']), rate: z.number().min(0).max(1) })),
   }).nullable(),
 })

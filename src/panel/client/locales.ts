@@ -1,5 +1,8 @@
 /** Copy for the right-sidebar Long-Task cockpit, stages and completion reviews. */
+import {signalEn, signalZh} from '../../client/signal-labels.ts'
+
 export const en = {
+  ...signalEn, signalReports: 'Acceptance signals', signalMinimum: 'Minimum',
   title: 'Long Task Mode',
   guideDesc: 'Inspect the long-task plan, live progress, budgets and acceptance results',
   toggle: 'Open long-task progress',
@@ -175,6 +178,7 @@ export const en = {
 
 /** Simplified Chinese copy for the Long-Task cockpit. */
 export const zh: Record<keyof typeof en, string> = {
+  ...signalZh, signalReports: '验收信号', signalMinimum: '下限',
   title: '长任务模式',
   guideDesc: '查看长任务计划、实时进度、预算消耗与验收结果',
   toggle: '查看长任务进度',

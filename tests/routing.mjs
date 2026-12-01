@@ -147,7 +147,7 @@ try{
  checks.push('A supplement request appends to the requirement used for acceptance')
  ctx.layaController.status=()=>({phase:'ready',error:null})
  await verifyImplementationHandoff({ctx,root,create,run,call,doc,stateOf,createUserMessage})
- checks.push('An explicit implementation request in the same session starts a separate plan, writes the M1 artifact and passes independent acceptance')
+ checks.push('SmartFav: a human implementation request in the same session starts a separate plan, writes the M1 artifact and passes independent acceptance')
  await verifyFeedbackRevision({ctx,root,create,run,call,doc,stateOf})
  checks.push('Free-form feedback revises a paused job in place, retains its first approval, enforces the revised plan, and keeps discussion read-only')
  writeFileSync(reportPath('long-task-flow-routing-20261028.json'),JSON.stringify({realLoader:true,realAgent:true,scriptedInference:true,checks,requireCalls,evaluations},null,2));console.log(JSON.stringify({checks,requireCalls,evaluations}))

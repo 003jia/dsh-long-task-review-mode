@@ -1,3 +1,5 @@
+/** JSON projection shared by the host observer and its browser panel. */
+import type { ReviewSignal } from '../reviewer-signals.ts';
 /** Observable execution phases; model internals are not inferred. */
 export type LoopPhase = 'idle' | 'input' | 'model' | 'tools' | 'feedback' | 'assessing' | 'done' | 'aborted' | 'blocked' | 'error' | 'limited' | 'interrupted';
 /** Model-declared checklist; approval comes only from matching assessment records. */
@@ -16,6 +18,7 @@ export interface LoopTaskReview extends LoopTask {
     reused: boolean;
     score: {
         rate: number;
+        signals?: ReviewSignal[] | undefined;
         gap?: 'missing' | 'partial' | 'evidence' | 'constraints' | 'defect' | 'none' | undefined;
     } | null;
 }
@@ -56,6 +59,7 @@ export interface LoopReview {
         rate: number;
         confidence: number | null;
         elapsedMs: number;
+        signals?: ReviewSignal[] | undefined;
         dimensions: {
             name: 'coverage' | 'constraints' | 'evidence';
             rate: number;

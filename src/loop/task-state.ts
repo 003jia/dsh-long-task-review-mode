@@ -2,6 +2,7 @@
 import {createHash} from 'node:crypto'
 import type {LayaCompletionScore, LayaTaskAssessment, LayaTaskItem} from '../laya/types.ts'
 import type {ReviewState} from './completion-review.ts'
+import {gateFailures} from '../reviewer-signals.ts'
 
 /** Stable digest of one JSON-serializable value. */
 export function digest(value: unknown): string { return createHash('sha256').update(JSON.stringify(value)).digest('hex') }
@@ -21,10 +22,10 @@ export const DIMENSION_FLOOR = 0.5
  * and keep their original rate + critical decision.
  */
 export function passes(score: LayaCompletionScore | null, threshold: number, critical: boolean | undefined,
-  floor = DIMENSION_FLOOR): boolean {
+  floor = DIMENSION_FLOOR, gates: Readonly<Record<string, number>> = {}): boolean {
   if (score === null || score.rate * 100 < threshold) return false
   if (critical === true && score.criticalSatisfied !== true) return false
-  return (score.dimensions ?? []).every(dimension => dimension.rate >= floor)
+  return (score.dimensions ?? []).every(dimension => dimension.rate >= floor) && gateFailures(score.signals, gates).length === 0
 }
 
 /** Merge declared tasks with cached assessments, reusing a judgment only when its fingerprint and checks are unchanged. */
@@ -32,23 +33,14 @@ export function displayedItems(state: ReviewState, threshold: number): LayaTaskA
   return state.tasks.map((task) => {
     const key = fingerprint(task, state.receipts), old = state.assessments[task.id], checksHash = digest(task.checks ?? [])
     return old?.fingerprint === key && (old.checksHash === undefined || old.checksHash === checksHash)
-      ? { ...old, checksHash, reused: true, passed: passes(old.score, threshold, task.critical) }
+      ? { ...old, checksHash, reused: true, passed: passes(old.score, threshold, task.critical, DIMENSION_FLOOR, state.signalGates ?? {}) }
       : { ...task, fingerprint: key, checksHash, score: null,
         passed: false, reason: task.status === 'completed' ? 'Awaiting item assessment.' : 'This task is not completed.', reused: false }
   })
 }
 
-/**
- * Expand reopened ids to every task that depends on them, transitively.
- * Reopening T1 must also reopen T2 that depends on T1, otherwise a stale pass
- * would survive a change to its prerequisite.
- * @param tasks - authoritative task list.
- * @param ids - directly invalidated task ids.
- * @returns the directly invalidated ids plus all transitive dependents.
- */
+/** Reopen only the named items. Shared-file changes are surfaced separately for revalidation. */
 export function expandAffected(tasks: readonly LayaTaskItem[], ids: readonly string[]): Set<string> {
-  // Revalidation is explicit: only the named items reopen. Shared-file changes are
-  // surfaced separately and must be revalidated deliberately rather than cascading.
   void tasks
   return new Set(ids)
 }
@@ -56,4 +48,33 @@ export function expandAffected(tasks: readonly LayaTaskItem[], ids: readonly str
 /** Reset the named items to pending while preserving every other item. */
 export function reopen(tasks: readonly LayaTaskItem[], ids: ReadonlySet<string>): LayaTaskItem[] {
   return tasks.map(task => ids.has(task.id) ? { ...task, status: 'pending', result: '', evidenceIds: [] } : task)
+}
+
+/** Count recorded tool work when deciding whether repeated stops represent a stall. */
+export function progressKey(input: {
+  stage: 'tasks' | 'overall'
+  fingerprints: readonly string[]
+  candidate?: string | undefined
+  lastReceipt: number
+}): string {
+  return digest([input.stage, input.fingerprints, input.candidate ?? null, input.lastReceipt])
+}
+
+/** The original event already contains the raw model output for each previously assessed item. */
+export function slimItems(items: readonly LayaTaskAssessment[], assessedIds: readonly string[]): LayaTaskAssessment[] {
+  const assessed = new Set(assessedIds)
+  return items.map(item => item.score && !assessed.has(item.id)
+    ? {...item, score: {...item.score, json: ''}}
+    : item)
+}
+
+/** Keep the evidence cited by this event's assessments once, in plan and citation order. */
+export function reviewEvidence(
+  tasks: readonly LayaTaskItem[],
+  receipts: Readonly<Record<string, string>>,
+  assessedIds: readonly string[],
+): string[] {
+  const assessed = new Set(assessedIds)
+  const citations = new Set(tasks.filter(task => assessed.has(task.id)).flatMap(task => task.evidenceIds))
+  return [...citations].filter(id => Object.hasOwn(receipts, id)).map(id => `[${id}] ${receipts[id]}`)
 }
