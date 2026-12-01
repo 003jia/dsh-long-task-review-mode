@@ -3,6 +3,7 @@ import {formalRequire,nativeExecutorPackages} from './formal-imports.mjs'
 import assert from 'node:assert/strict'
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs'
 import {join,resolve} from 'node:path'
+import {feedbackCall} from './feedback-call.mjs'
 import {pathToFileURL} from 'node:url'
 const {Context}=await import(formalRequire.resolve('@deepseek-ai/cordis'))
 const {LlmAdapter,ToolCallId,createUserMessage}=await import(formalRequire.resolve('@deepseek-ai/dsh-llm'))
@@ -28,10 +29,11 @@ class Model extends LlmAdapter{
    else if(step===5){const state=readState(request),receipt=state.receipts.filter(x=>x.text.startsWith('fixture_execute: OK')).at(-1);name='loop_tasks';args={taskUpdate:{id:'T01',status:'completed',result:'Verified cold artifact 1',evidenceIds:[receipt.id]}}}
    else throw Error('Seed must stop after the first accepted item')
   }else{
-   if(step===1){name='fixture_execute';args={i:2}}
-   else if(step===2){name='loop_tasks';args={}}
-   else if(step===3){const state=readState(request),receipt=state.receipts.filter(x=>x.text.startsWith('fixture_execute: OK')).at(-1);name='loop_tasks';args={taskUpdate:{id:'T02',status:'completed',result:'Verified cold artifact 2',evidenceIds:[receipt.id]}}}
-   else if(step===4){yield{type:'block-start',index:0,blockType:'text'};yield{type:'block-end',index:0,block:{type:'text',text:'Both cold fixture artifacts are delivered and verified.'}};yield{type:'finish',reason:{kind:'stop'}};return}
+   if(step===1){({name,args}=feedbackCall(request,'continue','The saved job still has its second file to deliver.'))}
+   else if(step===2){name='fixture_execute';args={i:2}}
+   else if(step===3){name='loop_tasks';args={}}
+   else if(step===4){const state=readState(request),receipt=state.receipts.filter(x=>x.text.startsWith('fixture_execute: OK')).at(-1);name='loop_tasks';args={taskUpdate:{id:'T02',status:'completed',result:'Verified cold artifact 2',evidenceIds:[receipt.id]}}}
+   else if(step===5){yield{type:'block-start',index:0,blockType:'text'};yield{type:'block-end',index:0,block:{type:'text',text:'Both cold fixture artifacts are delivered and verified.'}};yield{type:'finish',reason:{kind:'stop'}};return}
    else throw Error('Unexpected extra request after cold resume')
   }
   const id=ToolCallId('cold-'+stage+'-'+step);yield{type:'block-start',index:0,blockType:'tool-call'};yield{type:'tool-call-delta',index:0,id,name,argumentsDelta:JSON.stringify(args)};yield{type:'block-end',index:0,block:{type:'tool-call',id,name,arguments:JSON.stringify(args)}};yield{type:'finish',reason:{kind:'tool-calls'}}
@@ -60,6 +62,6 @@ try{
  owner.agent.followup(createUserMessage({source:{kind:'user'},content:[{type:'text',text:stage==='seed'?'Create two fixture files':'继续'}]}));const end=await finished;await owner.agent.whenIdle();await ctx.sessions.flush(owner.agent.session)
  const job=ctx.longTasks.state(owner.agent.session),review=ctx.sessionProjections.stateOf(owner.agent.session,'claudeCompletionReview')
  if(stage==='seed'){assert.equal(job.phase,'paused');assert.equal(evaluations,1);writeFileSync(join(root,'seed-result.json'),JSON.stringify({jobId:job.jobId,assessment:review.assessments.T01,acceptance:job.acceptances[0]}))}
- else{const original=JSON.parse(readFileSync(join(root,'seed-result.json')));assert.equal(end.kind,'completed');assert.equal(job.phase,'done');assert.equal(job.jobId,original.jobId);assert.equal(job.acceptances.length,2);assert.deepEqual({...review.assessments.T01,reused:false},{...original.assessment,reused:false});assert.deepEqual(job.acceptances[0],original.acceptance);assert.equal(evaluations,2);assert.equal(n,4)}
+ else{const original=JSON.parse(readFileSync(join(root,'seed-result.json')));assert.equal(end.kind,'completed',JSON.stringify(end));assert.equal(job.phase,'done');assert.equal(job.jobId,original.jobId);assert.equal(job.acceptances.length,2);assert.deepEqual({...review.assessments.T01,reused:false},{...original.assessment,reused:false});assert.deepEqual(job.acceptances[0],original.acceptance);assert.equal(evaluations,2);assert.equal(n,5)}
  console.log(JSON.stringify({stage,phase:job.phase,jobId:job.jobId,accepted:job.acceptances.length,evaluations,requests:n}))
 }finally{await owner?.dispose();await ctx.fiber.dispose()}

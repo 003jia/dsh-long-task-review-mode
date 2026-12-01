@@ -14,8 +14,8 @@ export declare const loopFlowSchema: z.ZodObject<{
         blocked: "blocked";
         done: "done";
         tools: "tools";
-        aborted: "aborted";
         feedback: "feedback";
+        aborted: "aborted";
         assessing: "assessing";
         limited: "limited";
         interrupted: "interrupted";
@@ -40,6 +40,7 @@ export declare const loopFlowSchema: z.ZodObject<{
             progress: "progress";
             passed: "passed";
             repair: "repair";
+            borderline: "borderline";
         }>;
         error: z.ZodNullable<z.ZodString>;
         policy: z.ZodOptional<z.ZodEnum<{
@@ -53,6 +54,7 @@ export declare const loopFlowSchema: z.ZodObject<{
         reviewer: z.ZodOptional<z.ZodEnum<{
             laya: "laya";
             jev: "jev";
+            subagent: "subagent";
             primary: "primary";
         }>>;
         passedItems: z.ZodOptional<z.ZodNumber>;

@@ -1,5 +1,6 @@
 /** Validated, replayable plan.md documents. Runtime progress is kept outside the file. */
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import type { LayaTaskItem } from '../laya/types.ts'
 
@@ -45,7 +46,7 @@ export const planTemplate = '# Task plan\n\n```json\n' + JSON.stringify({
  * @param taskLimit - configured maximum task count.
  * @returns the authoritative plan document.
  */
-export function parsePlan(content: string, taskLimit: number): PlanDocument {
+export function parsePlan(content: string, taskLimit: number, previous?:PlanDocument): PlanDocument {
   const blocks = [...content.matchAll(/^```json\s*\r?\n([\s\S]*?)^```\s*$/gm)]
   if (blocks.length !== 1) throw new Error('plan.md must contain exactly one fenced json block; read loop_tasks for the current planTemplate.')
   const plan = planDocumentSchema.parse(JSON.parse(blocks[0]![1]!))
@@ -57,9 +58,11 @@ export function parsePlan(content: string, taskLimit: number): PlanDocument {
     if (planRequirement(task).length > 1200) throw new Error(`Combined acceptance criteria, deliverables and evidence for ${task.id} exceed 1200 characters.`)
     earlier.add(task.id)
   }
+  // A user-authorized revision can retire an unfinished item. Its ID remains in the journaled change history.
+  const knownIds=new Set([...earlier,...(previous?.tasks.map(task=>task.id) ?? []),...(previous?.changes.flatMap(change=>change.affectedTaskIds) ?? [])])
   let revision = 1
   for (const change of plan.changes) {
-    if (change.revision !== ++revision || change.affectedTaskIds.some(value => !earlier.has(value))) {
+    if (change.revision !== ++revision || change.affectedTaskIds.some(value => !knownIds.has(value))) {
       throw new Error('Plan changes must list consecutive revisions and existing affected task IDs.')
     }
   }
@@ -73,6 +76,11 @@ export function parsePlan(content: string, taskLimit: number): PlanDocument {
  * @returns SHA-256 identifying the imported file.
  */
 export function planHash(content: string): string { return createHash('sha256').update(content).digest('hex') }
+
+/** Compare the accepted goal and scope independently of Markdown formatting and task edits. */
+export function planScopeHash(document: PlanDocument): string {
+  return planHash(JSON.stringify([document.goal, document.scope]))
+}
 
 function planRequirement(task: PlanDocument['tasks'][number]): string {
   return `${task.requirement}\nDeliverables:\n${task.deliverables.join('\n')}\nVerification evidence:\n${task.evidence.join('\n')}`
@@ -94,15 +102,47 @@ export function planTasks(plan: PlanDocument, previous: readonly LayaTaskItem[])
 }
 
 /**
+ * Reject a first coding plan that cannot exercise the independent gate. Opinion-only plans
+ * can pass without code evidence, and a plan without a critical item has no mandatory veto.
+ * Existing accepted plans are checked only when first imported so running jobs keep their history.
+ * @param plan - validated plan document from the initial import.
+ */
+export function assertCodingPlan(plan: PlanDocument): void {
+  if (!plan.tasks.some(task => task.taskType !== 'opinion')) {
+    throw new Error('A coding plan needs at least one execution task; opinion-only plans can pass without code evidence.')
+  }
+  if (!plan.tasks.some(task => task.critical)) {
+    throw new Error('Mark at least one task critical:true so a mandatory acceptance criterion gates the job.')
+  }
+  for (const task of plan.tasks) {
+    if (task.taskType !== 'opinion' && task.affectedPaths.length === 0) {
+      throw new Error(`Execution task ${task.id} must declare affectedPaths.`)
+    }
+  }
+}
+
+/**
  * Validate an explicit revision without deleting or weakening accepted scope.
  * @param old - prior accepted document.
  * @param next - replacement document read from the same file.
  * @returns IDs to reopen, before dependency expansion.
  */
-export function revisedTasks(old: PlanDocument, next: PlanDocument): string[] {
-  if (JSON.stringify(old) === JSON.stringify(next)) return []
-  if (next.revision !== old.revision + 1 || JSON.stringify(next.changes.slice(0, -1)) !== JSON.stringify(old.changes)) {
+export function revisedTasks(old: PlanDocument, next: PlanDocument, approvedBeforeFeedback?: ReadonlySet<string>): string[] {
+  if (approvedBeforeFeedback && next.revision===old.revision) throw new Error('Import the next plan revision reflecting the human feedback.')
+  if (isDeepStrictEqual(old, next)) return []
+  if (next.revision !== old.revision + 1 || !isDeepStrictEqual(next.changes.slice(0, -1), old.changes)) {
     throw new Error('Revise plan.md by one revision and append a reason with affectedTaskIds; preserve prior history.')
+  }
+  if(approvedBeforeFeedback){
+    const declared=new Set(next.changes.at(-1)!.affectedTaskIds)
+    const before=new Map(old.tasks.map(task=>[task.id,task])),after=new Map(next.tasks.map(task=>[task.id,task]))
+    for(const id of declared)if(!before.has(id)&&!after.has(id))throw new Error('Unknown affected task '+id+'.')
+    for(const [id,prior] of before){
+      if(!after.has(id)&&approvedBeforeFeedback.has(id))throw new Error('Preserve the approved item '+id+' and its history.')
+      if(!isDeepStrictEqual(prior,after.get(id))&&!declared.has(id))throw new Error('Name the changed task '+id+' in affectedTaskIds.')
+    }
+    for(const id of after.keys())if(!before.has(id)&&!declared.has(id))throw new Error('Name the added task '+id+' in affectedTaskIds.')
+    return [...declared].filter(id=>after.has(id))
   }
   if (!next.goal.includes(old.goal) || !next.scope.includes(old.scope)) throw new Error('Preserve the accepted goal and scope; a human scope change starts a new plan.')
   const affected = new Set(next.changes.at(-1)!.affectedTaskIds)
@@ -113,10 +153,10 @@ export function revisedTasks(old: PlanDocument, next: PlanDocument): string[] {
       || (['deliverables', 'evidence', 'dependsOn', 'affectedPaths', 'checks'] as const).some(key => prior[key].some(value => !task[key].includes(value)))) {
       throw new Error(`Preserve ${prior.id}, its order and accepted requirements. Expand scope explicitly rather than weakening it.`)
     }
-    if (JSON.stringify(prior) !== JSON.stringify(task)) affected.add(prior.id)
+    if (!isDeepStrictEqual(prior, task)) affected.add(prior.id)
   }
   for (const task of next.tasks.slice(old.tasks.length)) affected.add(task.id)
-  if (old.goal !== next.goal || old.scope !== next.scope || JSON.stringify(old.exceptions) !== JSON.stringify(next.exceptions)) {
+  if (old.goal !== next.goal || old.scope !== next.scope || !isDeepStrictEqual(old.exceptions, next.exceptions)) {
     for (const task of next.tasks) affected.add(task.id)
   }
   return [...affected]

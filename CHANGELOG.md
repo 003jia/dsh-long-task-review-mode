@@ -1,5 +1,188 @@
 # Changelog / 更新记录
 
+## 0.5.0 — 2026-12-01
+
+- **会话顶部一体化拆分胶囊与弹窗操作**：移除重复的顶部按钮，合并为单一双段胶囊（左段状态点、真实状态与通过进度直达右侧面板，右段分组菜单）；追加预算、补充需求移入标准 `Modal` 对话框，不再内联撑高标题栏；结束任务与未完成下新建任务增加二次确认，导出报告支持双语本地化，后台通知支持点击聚焦并定位面板。
+- **右侧进度面板升级为“长任务驾驶舱”**：同时订阅 `long-task-job` 与 `claude-loop-flow`，准确反映已暂停、受阻、计划待确认与状态原因，并在面板内提供继续、暂停、确认不确定动作和追加预算快捷入口；原竖向大图收敛为单行阶段条，消除多层嵌套滚动；新增实时跳秒活跃时长与四项预算仪表、五态任务清单（当前项置顶展开、长列表已通过项自动折叠、展示交付说明与三维子分）及非打断式完成横幅。
+- **设置页聚焦展示与样式隔离**：模型验收仅展开当前选中的后端配置，新增本地 Laya 未启用一键开启按钮，修复重连失败仍提示已重连的问题；表单输入改用局部类名，不再通过标签后代选择器影响共享组件原语。
+- **Unified session-header capsule and modal dialogs**: merged the duplicate header buttons into one split capsule (status + progress opens the sidebar; chevron opens a grouped menu). Budget extensions and requirement additions now open in `Modal` dialogs instead of stretching the header, destructive end/reset actions ask for confirmation, exported reports follow the active locale, and background notifications focus and open the panel on click.
+- **Right-sidebar Long-Task cockpit**: subscribes to `long-task-job` alongside `claude-loop-flow` so paused, blocked and plan-confirmation states never masquerade as completed, with in-panel Continue, Pause and Extend Budget actions. Replaced the tall vertical diagram with a compact horizontal stepper under a single scroll container, added live elapsed-time and 4-way budget meters, upgraded the checklist (5 distinct states, expanded current item, auto-collapsed long approved lists, dimension bars and specific gap reasons), and replaced focus-stealing completion modals with a non-intrusive completion banner.
+- **Focused settings & scoped CSS**: only the selected reviewer backend is expanded, added a one-click Enable & Connect action when local Laya is disabled, fixed false-positive reconnect notices, and scoped form selectors so shared UI primitives stay untouched.
+
+## 0.4.12 — 2026-11-30
+
+长任务会在聊天中说明下一步，并根据工具结果继续。模型省略这段正文时，插件按同批工具的公开动作补一条“本步计划”。日常状态查询保持安静，逐项验收与最终交付沿用已有流程。
+
+Long tasks explain each next action in chat and follow up on tool results. A tool-only batch gets one action line based on public tool metadata. Status polling stays quiet. Item acceptance and the final answer use the existing review flow.
+
+## 0.4.11 — 2026-11-29
+
+提交定向复验时重新读取已验收文件。同一回合内改动或还原文件后，模型可以立即按当前内容复核。
+
+Targeted revalidation reads the accepted files again when requested, including edits or restorations made earlier in the same turn.
+
+## 0.4.10 — 2026-11-29
+
+逐项验收先提供计划检查和本次提交引用的工具回执，再补充源码摘录。整体评审先看到任务清单及各项回执编号。长篇证据会给实际交付说明留出按字节计算的空间。
+
+Item reviews receive the declared checks and cited tool results before source excerpts. Overall reviews include the item list and its receipt references before the detailed evidence. Long evidence leaves space for the submitted result within the configured byte limit.
+
+## 0.4.9 — 2026-11-29
+
+独立验收指出缺口后，回合结束时会把当前项交回模型修复。获得新证据或修改交付物后可重新提交；重复提交原证据仍受次数限制。
+
+已验收文件发生变化时，插件在原回合内把变更路径交给模型核查，由模型提交定向复验。通过记录和必选条件继续生效。
+
+After a failed item review, the stop hook directs the model to repair the item. Explicit resubmissions recheck the deliverable and receipts, while duplicate evidence still counts toward the configured retry limit.
+
+When an accepted artifact changes, the stop hook returns its paths to the model for targeted revalidation. Previous approvals and mandatory criteria are retained.
+
+## 0.4.8 — 2026-11-29
+
+任务菜单的“继续”会在原会话启动一个回合，接着处理当前计划。连续点击会合并，点击“暂停”会通过 DSH 停止正在进行的回合，并保存已验收项。
+
+Continue starts a turn in the same conversation and resumes its plan. Concurrent clicks start one turn. Pause uses the native cancellation path and preserves approved items.
+
+## 0.4.7 — 2026-11-29
+
+修复 Git 仓库作为整项目交付路径时，验收递归读取对象包导致任务停止的问题。工作树文件、分支和标签生成可复核的摘要。已验收项目沿用各自记录的快照格式。
+
+Fixed repository-wide acceptance after a Git object pack exceeded the individual-file limit. The host hashes working files and version references, and rechecks existing approvals with their recorded format.
+
+## 0.4.6 — 2026-11-28
+
+未完成的长任务收到新消息时，当前会话的主模型会结合用户反馈、当前计划和验收记录判断怎样处理。续做会保留原任务。修改要求会写入同一任务，并更新计划、保留不受影响的验收项。单问进度时可以先讨论。原任务完成后回复“继续”，或明确转向另一个交付目标时，会在原会话新建任务。
+
+The conversation model interprets feedback using the current plan and approvals. It can continue an unfinished job, revise its plan while preserving unaffected approvals, or answer a progress question. A continuation after completion starts a fresh job in the same conversation. An explicit move to a different deliverable can also start a new job.
+
+## 0.4.5 — 2026-11-28
+
+在同一会话中，从只读分析转入开发时，直接说“按这个开发计划执行”。长任务会保留分析记录，为实施任务建立独立的计划文件，按当前设置验收。回复“继续”会恢复原任务。
+
+After read-only analysis, ask to implement the development plan in the same conversation. Long Task keeps the analysis history, starts a separate implementation plan, and applies the configured review policy. A plain “continue” resumes the existing job.
+
+## 0.4.4 — 2026-11-28
+
+### 中文
+
+- **修复 `plan.md` 无法修复的死锁**：DSH 的 `write`/`edit` 参数名是 `file_path`，插件的规划工具判断只认 `path`，导致写 `plan.md` 被当作执行操作并交给 `checkPlan`/guard；已有 `plan.md` 的非法 `changes` 会反复用同一条错误拒绝写入，连修复文件本身也被挡住。现在 `write`/`edit` 同时接受 `file_path` 与 `path`，basename 为 `plan.md` 即视为规划工具；`run_code` 的规划程序也同时识别这两个键。
+- **其它 gate 未放宽**：`bash`、写其它文件的 `write`/`edit`、以及计划无效时的普通执行操作仍被拒绝；修改 `plan.md` 后仍须通过 `loop_tasks.planPath` 重新导入。
+- 新增 `tests/plan-guard.test.mjs` 5 项单测，覆盖 `file_path`、旧 `path`、非 `plan.md` 拒绝、双键优先级与纯函数路径判断；`tests/runtime.mjs` 增加 revision:2 + changes:[] 非法计划状态下的行为级回归，确认 `write`/`edit` 修复 `plan.md` 放行，写其它文件与 `bash` 仍被拒绝。
+
+### English
+
+- **Fix the `plan.md` repair deadlock**: DSH's `write`/`edit` tools take `file_path`, but the plugin's planning-tool check only read `path`. Writing `plan.md` was therefore treated as execution and rejected by `checkPlan`/the guard using the same stale `changes[0]` error, even when the write was the repair itself. `write`/`edit` now accept both `file_path` and `path`, recognizing any basename of `plan.md`; planning programs passed to `run_code` accept both keys as well.
+- **Other gates remain unchanged**: `bash`, writes to other files, and ordinary execution while the plan is invalid are still rejected; after editing `plan.md`, it must still be re-imported through `loop_tasks.planPath`.
+- New `tests/plan-guard.test.mjs` with 5 tests covering `file_path`, the legacy `path`, rejection of other files, dual-key precedence, and the pure path-argument helper; `tests/runtime.mjs` adds a behavior-level regression for an invalid revision:2 + changes:[] plan, confirming `write`/`edit` can repair `plan.md` while other writes and `bash` stay blocked.
+
+## 0.4.3 — 2026-11-27
+
+- 兼容 DSH 0.2.3：`@deepseek-ai/cordis-plugin-include` 不再导出 `entryListSchema`，标准预设文档改用宿主自带的解析入口，有 `parseEntryYaml` 时调用它，否则回退到旧 schema。同一构建在 0.2.2 与 0.2.3 上均可加载，0.2.3 安装前的插件导入校验不再报 `DSH-UPD-006`。
+- DSH 0.2.3 compatibility: the Standard preset document is parsed with the Host's own entry point — `parseEntryYaml` when available, otherwise the previous `entryListSchema`. One build loads on both 0.2.2 and 0.2.3, so the pre-install import check no longer fails with `DSH-UPD-006`.
+- 新增 `npm run test:hosts` 跨版本回归：在本机各个已打包 DSH 运行时上执行真实 Loader 预设回归，声明支持的版本必须通过，范围外只提示。peer 范围新增 DSH 0.2.3-alpha.2、cordis 4.2.0-alpha.1、schemastery 3.20.0-alpha.1 与 cordis-plugin-include 1.2.0-alpha.1，保留旧版本范围。
+- Added the `npm run test:hosts` cross-version matrix: the real-Loader preset regression runs on every local packaged DSH runtime, declared versions must pass and others are informational. Peer ranges now also include DSH 0.2.3-alpha.2, cordis 4.2.0-alpha.1, schemastery 3.20.0-alpha.1 and cordis-plugin-include 1.2.0-alpha.1, keeping the older ranges.
+
+## 0.4.2 — 2026-11-26
+
+- 整个长任务设置页支持自动保存。开关、下拉选项和预设即时提交，文字和数字在输入停顿或离开输入框时提交。密钥在回车或离开输入框时提交。每项改动就地显示保存结果，失败可以重试。
+- All long-task settings save automatically. Edited controls show the result and offer a retry. Secrets commit on Enter or blur.
+
+## 0.4.1 — 2026-11-26
+
+- 点选 Claude Loop 预设即保存。设置页勾选当前生效的模式，手动保存的非预设参数组合显示为「自定义」。
+- Claude Loop presets now save on selection. Settings mark the active preset and show Custom for other saved combinations.
+
+## 0.4.0 — 2026-11-24
+
+### 中文
+
+- **自动并行委派（默认关闭）**：新增设置 `autoDelegate` 与 `maxDelegates`（1–8，默认 3），创建新任务时冻结到任务状态。开启后，长任务协议在导入 `plan.md` 后允许主模型把无依赖且 `affectedPaths` 不重叠的 execution 项并行交给 teammate／子代理。
+- **工具回退顺序固定**：优先 `spawn_teammate`；不存在时用 `subagent` 加 `run_in_background: true`，通过 `job_output` 收取结果；再退到 `subagent_fork` 加 `list_agents`／`send_message`。没有委派工具或独立 execution 项少于 2 个时继续顺序执行。
+- **验收契约不变**：子代理只拿到本项的需求、交付物、证据、`affectedPaths` 和共享工作目录，禁止越界写入、禁止创建或修改 `plan.md`、禁止调用 `loop_tasks`／`laya_tasks`。整批返回后主模型必须自己读文件、看 diff、跑 checks，再按计划顺序提交 `taskUpdate` 与真实证据，不能直接采信子代理声明。
+- **冲突边界**：子代理共享同一工作目录，路径不重叠只是约定而不是文件锁；子代理失败或越界时由主模型修复，或在预算内重新委派一次。
+- 设置页新增“并行执行”分组与中英文文案，说明仅对新任务生效、主模型负责核验；旧任务记录缺字段时按 `false`／`3` 读取。
+- peer 范围新增 DSH 0.2.2-rc.5、cordis 4.1.0、schemastery 3.19.0 与 cordis-plugin-include 1.1.0，保留旧版本范围。
+- 新增 `tests/delegation.test.mjs` 4 项单测。`node scripts/build.mjs` 退出 0；在 DSH 0.2.2-rc.5 上全量 33 项测试通过（含沙箱外真实 Loader 回归）。
+
+### English
+
+- **Automatic parallel delegation (off by default)**: new `autoDelegate` and `maxDelegates` settings (1–8, default 3) are frozen into each new job. When enabled, the long-task protocol allows the primary model to delegate dependency-free execution items with non-overlapping `affectedPaths` after `plan.md` is imported.
+- **Fixed tool fallback order**: prefer `spawn_teammate`; otherwise use `subagent` with `run_in_background: true` and collect results through `job_output`; otherwise `subagent_fork` with `list_agents` / `send_message`. With no delegation tool or fewer than two independent execution items, execution stays sequential.
+- **Acceptance contract unchanged**: each delegate receives only its item's requirement, deliverables, evidence, `affectedPaths` and the shared working directory. It must stay inside its paths, must not create or modify `plan.md`, and must not call `loop_tasks` or `laya_tasks`. When the batch returns, the primary model must read files, inspect diffs and run checks itself before submitting `taskUpdate` items in plan order with real evidence; a child's claim is not evidence.
+- **Conflict boundary**: delegates share one working directory, so disjoint paths are a convention rather than a file lock. A failed or out-of-scope child is repaired by the primary model or re-delegated once within budget.
+- The settings page adds a Parallel execution group with Chinese and English copy explaining that it applies to new tasks only and that the primary model remains responsible for verification; legacy records without the fields read as `false` / `3`.
+- Peer ranges add DSH 0.2.2-rc.5, cordis 4.1.0, schemastery 3.19.0 and cordis-plugin-include 1.1.0 while retaining the earlier ranges.
+- New `tests/delegation.test.mjs` with 4 unit tests. `node scripts/build.mjs` exits 0; all 33 tests pass on DSH 0.2.2-rc.5, including the out-of-sandbox real Loader regression.
+
+## 0.3.9 — 2026-11-17
+
+### 中文
+
+- **Laya 证据预算按优先级打包**：checks、交付物差异、引用回执按原顺序保留；放不下时只截断当前条并丢弃后续条，不再先清空全部证据再平均分配。候选摘要使用剩余预算并带截断标记，`evidenceIncluded + evidenceDropped` 恒等于提交条数。
+- **critical 真正送达裁判**：Laya state 与 Jev body 增加 `mandatory` 标记，rubric 的 critical 问题明确提示强制项。
+- **四维评分参与门控**：新增 50% 维度下限；completion 达标但 coverage/constraints/evidence 任一项低于下限仍判未通过。旧缓存评分不带维度时保持原判定。
+- **编码计划入口收紧**：首个 coding 计划必须至少有一个 execution 任务、至少一个 `critical:true` 项，execution 项必须声明 `affectedPaths`。
+- **checks 纳入缓存与计划校验**：改变已声明 checks 会使缓存评分失效；运行任务与 plan.md 的 checks 不一致会被拒绝。
+- **总体验收前复核字节**：发布整体通过前再次哈希已验收交付物，避免评审期间文件变化。
+- **证据路径真实化**：`codeEvidence` 使用 realpath containment，工作区内指向外部的软链接不再被读取。
+- **审计字段**：评分记录保留输入字节、证据保留/丢弃/截断数。
+- **子智能体评审后端**：验收后端新增 `subagent`，由只读 DSH 子代理自行核实文件与证据并按固定 JSON 返回评分；设置页可选择提供方与可选模型（可另填评审模型厂商，留空跟随当前会话，便于用不同厂商模型交叉评审），“校验子代理可用性”只校验服务/提供方/能力，不跑真实样例。
+- **主模型边界仲裁（默认关闭）**：独立评审整体评分未通过但落在阈值 ± 边界带内时，可由主模型带真实证据复核一次；通过仍需达到阈值并确认必选条件，每份候选/证据只仲裁一次，设置随新任务固定。
+- 新增 `tests/acceptance-hardening.test.mjs` 7 项单测；全量 17 项通过。
+- 新增 `tests/subagent-review.test.mjs` 与 `tests/arbitration.test.mjs` 共 12 项单测；合并后全量 29 项通过。
+
+### English
+
+- **Priority-preserving Laya evidence packing**: checks, deliverable diffs and cited receipts keep their order; the first oversized entry is excerpted and later entries are dropped, instead of clearing all evidence and redistributing bytes evenly. The candidate summary uses the remaining budget with a truncation marker, and `evidenceIncluded + evidenceDropped` always equals the submitted count.
+- **Critical reaches the judge**: the Laya state and Jev body now carry a `mandatory` marker, and the rubric's critical question states that the item is mandatory.
+- **All rubric dimensions gate acceptance**: a 50% dimension floor rejects a delivery whose completion rate passes while coverage, constraints or evidence is weak. Legacy cached scores without dimensions keep their original decision.
+- **Stricter first coding plan**: at least one execution task, at least one `critical:true` item, and `affectedPaths` on every execution item.
+- **Checks join cache and plan validation**: changing declared checks invalidates a cached judgment, and runtime tasks must match plan.md checks.
+- **Overall pass re-hashes deliverables**: accepted bytes are verified again immediately before the overall pass is published.
+- **Real-path evidence containment**: `codeEvidence` resolves symlinks and refuses targets outside the workspace.
+- **Audit fields**: review scores retain input bytes and evidence included/dropped/excerpted counts.
+- **Subagent reviewer backend**: a new `subagent` acceptance backend runs a read-only DSH subagent that verifies files and evidence itself and returns one structured JSON verdict; the settings page selects the provider, an optional reviewer model provider (blank follows the current session, so a different vendor can cross-check) and an optional model, and “Validate subagent availability” only checks the service, provider and capabilities instead of running a sample.
+- **Primary-model boundary arbitration (off by default)**: when an independent overall assessment fails inside threshold ± margin, the primary model may re-examine that exact candidate once with real evidence. Passing still requires the threshold rate and confirmed mandatory criteria; each candidate/evidence set is arbitrated once and the setting is frozen per new task.
+- New `tests/acceptance-hardening.test.mjs` with 7 tests; all 17 tests pass.
+- New `tests/subagent-review.test.mjs` and `tests/arbitration.test.mjs` with 12 tests; 29 tests pass in the merged tree.
+
+## 0.3.8 — 2026-11-17
+
+### 中文
+
+- **子智能体与团队子代理不再继承长任务循环工具**：`loop_tasks`、`laya_tasks`、`snip`、`plan_agent` 以及循环预算只作用于主会话；委派子代理仍保留团队协作工具（`spawn_teammate`、`team_task_*`）和普通工具。
+- 新增安装版运行时的多智能体验证脚本 `tests/multi-agent-check.mjs`：真实创建团队成员、共享任务，并从子会话请求头核对工具集合。
+- 其余行为与 0.3.7 相同。
+
+### English
+
+- **Delegated children no longer inherit long-task loop tools**: `loop_tasks`, `laya_tasks`, `snip`, `plan_agent`, and loop budgets apply to primary sessions only; delegated children keep team collaboration tools (`spawn_teammate`, `team_task_*`) and ordinary tools.
+- New installed-runtime multi-agent check `tests/multi-agent-check.mjs`: spawns a real teammate, creates a shared task, and verifies child tool declarations from the child session request header.
+- Otherwise identical to 0.3.7.
+
+
+## 0.3.7 — 2026-11-16
+
+### 中文
+
+- **guard 拒绝不再进入错误摘要**：所有 `tools.guard` 拒绝文案统一加 `GUARD_DENIED:` 前缀；error-digest 识别该前缀后不再把它们当作工具失败反复写进系统提示。拒绝本身仍出现在当次工具结果里。
+
+### English
+
+- **Guard denials stay out of the error digest**: every `tools.guard` rejection now carries a `GUARD_DENIED:` prefix; error-digest skips those results instead of repeating them as tool failures in the system prompt. The denial remains visible in the tool result itself.
+
+## 0.3.6 — 2026-11-16
+
+### 中文
+
+- **计划检查适配默认权限档**：`danger-full-access` 会话本就无沙箱、无审批提示，检查现在直接通过 shell 执行，不再被 `never` 审批策略拒绝；其他沙箱档位仍保留审批门。
+- **拒绝不再伪装成检查失败**：检查被审批拒绝时不再把该任务判为未通过并进入修复循环，而是暂停长任务并提示切换到允许审批的权限档（如 `sandbox-auto`）后重提。
+
+### English
+
+- **Plan checks fit the default permission preset**: a `danger-full-access` session already runs commands without a sandbox or approval prompt, so checks now execute through the shell instead of being rejected by the `never` approval policy; other sandbox modes keep the approval gate.
+- **A denial no longer masquerades as a failed check**: when approval denies a check, the job pauses with an actionable preset-switch message instead of marking the item failed and starting a repair loop.
+
 ## 0.3.5 — 2026-11-14
 
 ### 中文

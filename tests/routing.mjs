@@ -6,6 +6,8 @@ import {tmpdir} from 'node:os'
 import {join,resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {reportPath} from './report-path.mjs'
+import {verifyImplementationHandoff} from './implementation-handoff.mjs'
+import {verifyFeedbackRevision} from './feedback-revision.mjs'
 const {Context}=await import(formalRequire.resolve('@deepseek-ai/cordis'))
 const {mountRootInclude,readProfilePatches}=await import(formalRequire.resolve('@deepseek-ai/dsh-app-boot'))
 const {LlmAdapter,ToolCallId,createUserMessage}=await import(formalRequire.resolve('@deepseek-ai/dsh-llm'))
@@ -13,7 +15,7 @@ const {defineTool}=await import(formalRequire.resolve('@deepseek-ai/dsh-tools'))
 const load=async name=>{const m=await import(formalRequire.resolve('@deepseek-ai/'+name));return m.default??m}
 const root=realpathSync(mkdtempSync(join(tmpdir(),'dsh-route-flow-'))),ctx=new Context(),handles=[],checks=[]
 ctx.baseUrl=pathToFileURL(root+'/').href;mkdirSync(join(root,'home'))
-ctx.provide('profileContext',{home:join(root,'home'),dir:root,name:'fixture',cwd:root,patchPath:join(root,'cordis.patch.yml'),installAnchor:join(root,'package.json'),startedBundles:[],overlays:[]})
+ctx.provide('profileContext',{home:join(root,'home'),dir:root,name:'fixture',cwd:root,patchPath:join(root,'cordis.patch.yml'),installAnchor:join(root,'package.json'),startedBundles:[],overlays:[],overlayPaths:[]})
 writeFileSync(join(root,'cordis.patch.yml'),'[]');writeFileSync(join(root,'package.json'),'{}')
 let active,script,step,requireCalls=0,evaluations=0,errors=[],inspectErrors=false
 const candidate='The fixture code is implemented and checked.'
@@ -34,10 +36,16 @@ const call=(name,args)=>()=>({name,args})
 const codeRoute=()=>({name:'loop_tasks',args:{kind:'coding',reason:'The user requests implementation of a code artifact.'}})
 const nonCodeRoute=()=>({name:'loop_tasks',args:{kind:'non_coding',reason:'The user asks a normal greeting, with no code work.'}})
 const pending=request=>{assert.equal(ctx.longTasks.state(active.session).route,'pending');assert.ok(request.tools.some(t=>t.name==='loop_tasks'),JSON.stringify({request:request.tools.map(t=>t.name),schemas:ctx.tools.schemas(active).map(t=>t.name),job:ctx.longTasks.state(active.session)}));return nonCodeRoute()}
-const run=async(agent,text,actions)=>{
+const run=async(agent,text,actions,expectedEnd=inspectErrors?'error':'completed',expectedErrors=[])=>{
  active=agent;script=actions;step=0;errors=[]
  const done=new Promise((yes,no)=>{const timer=setTimeout(()=>{off();no(Error('Routing Agent timeout'))},10000);const off=ctx.on('session/event',(session,event)=>{if(session.id===agent.id&&event.type==='turn/end'){clearTimeout(timer);off();yes(event.data.reason)}})})
- agent.followup(createUserMessage({source:{kind:'user'},content:[{type:'text',text}]}));const result=await done;await agent.whenIdle();assert.equal(result.kind,inspectErrors?'error':'completed',JSON.stringify(result));if(!inspectErrors)assert.deepEqual(errors,[]);return ctx.longTasks.state(agent.session)
+ agent.followup(createUserMessage({source:{kind:'user'},content:[{type:'text',text}]}))
+ const result=await done;await agent.whenIdle();assert.equal(result.kind,expectedEnd,JSON.stringify({result,toolErrors:errors.map(m=>m.content[0].text)}))
+ if(expectedEnd==='completed'){
+  assert.equal(errors.length,expectedErrors.length,JSON.stringify(errors))
+  errors.forEach((error,index)=>assert.match(error.content[0].text,expectedErrors[index]))
+ }
+ return ctx.longTasks.state(agent.session)
 }
 try{
  await ctx.plugin(await load('cordis-plugin-loader')).await();ctx.loader.builtins.group=await load('cordis-plugin-group');ctx.loader.builtins.include=await load('cordis-plugin-include')
@@ -49,7 +57,7 @@ try{
  const require=ctx.reviewers.require.bind(ctx.reviewers);ctx.reviewers.require=async selection=>{requireCalls++;return require(selection)}
  ctx.layaController.status=()=>({phase:'disabled',error:null})
  ctx.layaController.evaluateCompletion=async()=>{evaluations++;return{rate:.95,confidence:.99,criticalSatisfied:true,gap:'none',dimensions:[],model:'fixture-laya',device:'cpu',elapsedMs:1,json:'{}'}}
- ctx.tools.register(defineTool({name:'write',description:'Fixture write',parameters:{path:{type:'string',required:true},content:{type:'string',required:true}},output:{schema:{type:'string'},render:(_a,v)=>[{type:'text',text:v}]},execute:args=>{writeFileSync(join(root,args.path),args.content);return 'written'}}))
+ ctx.tools.register(defineTool({name:'write',description:'Fixture write',parameters:{path:{type:'string'},file_path:{type:'string'},content:{type:'string',required:true}},output:{schema:{type:'string'},render:(_a,v)=>[{type:'text',text:v}]},execute:async(args,exec)=>{const target=await ctx.fs.resolve(args.file_path??args.path,{cwd:root,signal:exec.signal});await ctx.fs.writeText(target,args.content,undefined,exec.signal);return 'written'}}))
  ctx.tools.register(defineTool({name:'fixture_execute',description:'Implement fixture code',parameters:{},output:{schema:{type:'string'},render:(_a,v)=>[{type:'text',text:v}]},execute:()=>{writeFileSync(join(root,'fixture.js'),'export const result = 42\n');return 'implemented'}}))
  ctx.tools.register(defineTool({name:'fixture_lookup',description:'Normal lookup',parameters:{},output:{schema:{type:'string'},render:(_a,v)=>[{type:'text',text:v}]},execute:()=> 'normal lookup'}))
  ctx.on('session/event',(session,event)=>{if(session.id===active?.id&&event.type==='tool/result'&&event.data.message.isError)errors.push(event.data.message)})
@@ -63,10 +71,11 @@ try{
  job=await run(plain,'Hello after the ended job.',[pending,()=>({text:'Hello after the ended job.'})])
  assert.notEqual(job.jobId,ended.jobId,'a long-task preset request after an ended job must start a new job');assert.equal(job.phase,'done')
  checks.push('A new request after the user ended a job starts a fresh long-task job instead of running as ordinary work')
- await ctx.longTasks.request({op:'pause',sessionId:plain.id});assert.equal(ctx.longTasks.state(plain.session).phase,'paused')
- job=await run(plain,'请继续',[()=>({text:'Resumed after the pause.'})])
- assert.notEqual(job.phase,'paused','a polite resume phrase must resume the paused job')
- checks.push('A paused job resumes with 请继续, not only the exact word 继续')
+ const finishedId=job.jobId
+ await ctx.longTasks.request({op:'pause',sessionId:plain.id});assert.equal(ctx.longTasks.state(plain.session).phase,'done')
+ job=await run(plain,'继续',[pending,()=>({text:'下一项需要我做什么？'})])
+ assert.notEqual(job.jobId,finishedId);assert.ok(job.history.some(row=>row.jobId===finishedId&&row.phase==='done'))
+ checks.push('After verified completion even a bare continuation creates a fresh job in the same session')
  const pendingAgent=await create('pending-clear')
  await ctx.longTasks.request({op:'long',sessionId:pendingAgent.id})
  pendingAgent.session.append('tool/call',{turn:1,step:1,callId:'pending-1',name:'fixture_lookup',arguments:'{}'})
@@ -136,5 +145,10 @@ try{
  await ctx.longTasks.request({op:'supplement',sessionId:plain.id,text:'补充：回答要更短。'})
  assert.ok(ctx.claudeCompletionReviews.reviewOf(plain.session)?.requirement.includes('补充：回答要更短'))
  checks.push('A supplement request appends to the requirement used for acceptance')
+ ctx.layaController.status=()=>({phase:'ready',error:null})
+ await verifyImplementationHandoff({ctx,root,create,run,call,doc,stateOf,createUserMessage})
+ checks.push('An explicit implementation request in the same session starts a separate plan, writes the M1 artifact and passes independent acceptance')
+ await verifyFeedbackRevision({ctx,root,create,run,call,doc,stateOf})
+ checks.push('Free-form feedback revises a paused job in place, retains its first approval, enforces the revised plan, and keeps discussion read-only')
  writeFileSync(reportPath('long-task-flow-routing-20261028.json'),JSON.stringify({realLoader:true,realAgent:true,scriptedInference:true,checks,requireCalls,evaluations},null,2));console.log(JSON.stringify({checks,requireCalls,evaluations}))
 }finally{for(const h of handles.reverse())await h.dispose();await ctx.fiber.dispose();rmSync(root,{recursive:true,force:true})}

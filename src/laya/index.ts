@@ -22,6 +22,7 @@ export type { LayaCompletionRequest,
   LayaCompletionEvaluator,
   LayaCompletionHistory } from './types.ts'
 import {completionQuestions} from '../reviewer-rubric.ts'
+import {packCompletionState} from './budget.ts'
 import { PACKAGE, remoteContribution, requestSchema, settingsSchema } from './wire.ts'
 
 /** The profile stores this object atomically; saves explicitly reconcile the connection. */
@@ -117,48 +118,16 @@ class LayaController extends TypertRemoteService {
    */
   async evaluateCompletion(request: LayaCompletionRequest, signal: AbortSignal): Promise<LayaCompletionScore> {
     const current = this.requireConnection()
-    // Preserve the requirement and candidate. Evidence excerpts may shrink, with an explicit marker.
+    // The requirement is the contract and is never truncated. The candidate may be shortened
+    // with an explicit marker; evidence keeps its priority order and later entries are dropped
+    // rather than redistributed evenly. Field order is load-bearing and lives in budget.ts.
     const budget = Math.min(this.config.completionInputBytes, this.config.completionMaxTokens - 1024)
-    // Field order is load-bearing and task-type dependent (measured on the multilingual
-    // checkpoint): execution items score correctly with the requirement first (candidate-first
-    // flipped a receipt-backed rejection from 0.03 to 0.90), while opinion items score correctly
-    // with the candidate first (75.1% versus 62.5% for the same content). Do not reorder.
-    const state = request.taskType === 'opinion'
-      ? { completion_candidate: request.output, original_requirement: request.requirement,
-          execution_evidence: [...request.evidence], evidence_excerpted: false, task_type: request.taskType }
-      : { original_requirement: request.requirement, completion_candidate: request.output,
-          execution_evidence: [...request.evidence], evidence_excerpted: false }
-    const size = (): number => Buffer.byteLength(JSON.stringify(state), 'utf8')
-    const inputBytes = size()
-    let evidenceIncluded = state.execution_evidence.length
-    let evidenceDropped = 0
-    if (size() > budget) {
-      evidenceDropped += evidenceIncluded
-      evidenceIncluded = 0
-      state.execution_evidence = []
-      state.evidence_excerpted = true
-      if (size() > budget) {
-        const requirementSize = Buffer.byteLength(JSON.stringify({ ...state, completion_candidate: '' }), 'utf8')
-        const failure = new Error('The requirement and candidate exceed the Laya input budget. Preserve the requirement and shorten the delivery summary.')
-        failure.name = requirementSize > budget ? 'LayaRequirementBudgetExceeded' : 'LayaCandidateBudgetExceeded'
-        throw failure
-      }
-      const allowance = Math.max(0, Math.floor((budget - size() - 128) / Math.max(1, request.evidence.length)))
-      state.execution_evidence = request.evidence.map(receipt => {
-        const bytes = Buffer.from(receipt, 'utf8')
-        if (bytes.length <= allowance) return receipt
-        return bytes.subarray(0, Math.max(0, allowance - 80)).toString('utf8').replace(/\uFFFD$/, '')
-          + '\n[excerpt: omitted evidence is not verified]'
-      })
-      evidenceIncluded = state.execution_evidence.length
-      // JSON escaping can exceed the byte allowance; remove excerpts rather than truncate requirements.
-      while (size() > budget && state.execution_evidence.length > 0) { state.execution_evidence.pop(); evidenceIncluded--; evidenceDropped++ }
-    }
+    const packed = packCompletionState(request, budget)
     // Opinion items are judged on content quality: execution receipts are neither expected nor
     // scored, so the evidence anchors describe argument substantiation instead of receipts.
     const questions = completionQuestions(request)
     const started = Date.now()
-    const json = await this.call(current, 'laya_predict', { state, questions,
+    const json = await this.call(current, 'laya_predict', { state: packed.state, questions,
       max_len: this.config.completionMaxTokens, head_max_len: 512,
     }, AbortSignal.any([signal, current.lifetime.signal]), this.config.preferences.get().timeoutMs)
     signal.throwIfAborted()
@@ -175,17 +144,17 @@ class LayaController extends TypertRemoteService {
       confidence: result.answers.completion.confidence ?? null, model: result.routing?.model ?? null,
       device: result.device ?? null, elapsedMs: Date.now() - started, json, gap: result.answers.gap.choice,
       criticalSatisfied: result.answers.critical.choice === 'satisfied',
-      inputBytes, evidenceTotal: request.evidence.length, evidenceIncluded, evidenceDropped,
-      evidenceExcerpted: state.evidence_excerpted === true }
+      inputBytes: packed.inputBytes, evidenceTotal: packed.evidenceTotal, evidenceIncluded: packed.evidenceIncluded,
+      evidenceDropped: packed.evidenceDropped, evidenceExcerpted: packed.evidenceExcerpted }
   }
 
   /** @param request - validated non-secret settings. @returns persisted preferences and actual connection outcome. */
   @Remote
-  async save(request: LayaSettings): Promise<LayaView> {
-    const settings = settingsSchema.parse(request)
-    if (!isAbsolute(settings.launcher)) throw new Error('The Laya executable must use an absolute path.')
-    if (settings.enabled) await access(settings.launcher, constants.X_OK)
+  async save(request: Partial<LayaSettings>): Promise<LayaView> {
     return this.enqueue(async () => {
+      const settings = settingsSchema.parse({ ...this.config.preferences.get(), ...request })
+      if (!isAbsolute(settings.launcher)) throw new Error('The Laya executable must use an absolute path.')
+      if (settings.enabled) await access(settings.launcher, constants.X_OK)
       await this.ctx.settings.update('long-task', { laya: { preferences: settings } })
       await this.reconcile()
       return this.status()

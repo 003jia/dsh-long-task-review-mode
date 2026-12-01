@@ -3,10 +3,12 @@ import { Context, Service } from '@deepseek-ai/cordis';
 import type { ToolRuntime } from '@deepseek-ai/dsh-tools';
 import type { UserMessage } from '@deepseek-ai/dsh-llm';
 import type { Agent } from '@deepseek-ai/dsh-agent';
+import { type FeedbackInput } from '../feedback.ts';
 import type { SessionSeq } from '@deepseek-ai/dsh-session/types';
 import type { LayaCompletionReview, LayaTaskItem, LayaTaskAssessment } from '../laya/types.ts';
 import type { ClaudeLoopAlignmentConfig } from './index.ts';
 import type { BoundPlan } from './plan-file.ts';
+import { type Borderline } from './arbitration.ts';
 type TaskKind = 'coding' | 'non_coding';
 type ReviewMode = 'laya' | 'self' | 'skip';
 interface PreviousWork {
@@ -20,6 +22,9 @@ interface PreviousWork {
 }
 export interface ReviewState {
     jobId: string | null;
+    feedback: FeedbackInput | null;
+    discussing: boolean;
+    revisionPending: boolean;
     pendingRequirement: string;
     pendingContext: boolean;
     threshold: number;
@@ -56,6 +61,10 @@ export interface ReviewState {
     reviews: LayaCompletionReview[];
     plan: BoundPlan | null;
     planError: string | null;
+    /** The last unsuccessful overall assessment inside the threshold band, awaiting one primary-model arbitration. */
+    borderline: Borderline | null;
+    /** Candidate/evidence fingerprints already arbitrated; each is admitted only once. */
+    arbitrated: string[];
     exception: {
         kind: 'recoverable' | 'blocked';
         taskId: string;
@@ -140,6 +149,17 @@ export declare class CompletionReviews extends Service {
     private overallEvidence;
     private assessItem;
     private selfAssess;
+    /** Candidate/evidence key shared by the borderline record and its one-shot arbitration. */
+    private arbitrationKey;
+    /** The current turn's borderable candidate that has not been arbitrated yet. */
+    private pendingArbitration;
+    /**
+     * One primary-model qualitative review of a borderline overall candidate. It never
+     * replaces the independent threshold: the rate must still reach the threshold and
+     * every mandatory criterion must be explicitly confirmed; otherwise the candidate
+     * is recorded as a failure and returns to the normal repair path.
+     */
+    private arbitrate;
     private continueTask;
     /**
      * Review the final candidate only after every task item is approved; direct incomplete work back to its current item.
@@ -148,6 +168,7 @@ export declare class CompletionReviews extends Service {
      * @param signal - execution cancellation.
      * @returns whether continuation requires a fresh tool budget.
      */
+    private readonly remindedFeedback;
     assess(agent: Agent, turn: number, signal: AbortSignal): Promise<boolean>;
 }
 export {};

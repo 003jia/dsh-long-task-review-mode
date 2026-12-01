@@ -1,12 +1,17 @@
-/** Host-owned reviewer selection, credential references and bounded Jev HTTP requests. */
+/** Host-owned reviewer selection, credential references, bounded Jev HTTP requests and read-only subagent review. */
 import {Service,type Context} from '@deepseek-ai/cordis'
 import {credentialRef} from '@deepseek-ai/dsh-credentials'
 import {randomUUID} from 'node:crypto'
 import {z} from 'zod'
+import type {Agent} from '@deepseek-ai/dsh-agent'
+import type {SubagentProvider,SubagentRuntime} from '@deepseek-ai/dsh-subagent'
 import type {Config} from './index.ts'
 import type {LayaCompletionRequest,LayaCompletionScore} from './laya/types.ts'
+import {PLAN_PRESET} from './mode-preset.ts'
 import {completionQuestions} from './reviewer-rubric.ts'
 import {reviewerSelectionSchema,type ReviewerSelection,type ReviewerSettings,type ReviewerView} from './reviewer-wire.ts'
+import {startPlanSubagent,type PlanRun} from './loop/plan-subagent.ts'
+import {parseSubagentVerdict,subagentReviewPrompt} from './subagent-review.ts'
 
 const scalar=z.number().min(0).max(1)
 const scoreAnswer=z.object({type:z.literal('score'),score:z.number().min(0).max(4),confidence:scalar,
@@ -24,15 +29,47 @@ export class Reviewers extends Service {
  private verifiedRevision:string|null=null
  private testResult:ReviewerView['test']=null
  private error:string|null=null
- private errorBackend:'laya'|'jev'|null=null
+ private errorBackend:'laya'|'jev'|'subagent'|null=null
  constructor(ctx:Context,private config:Config){super(ctx,'reviewers')}
  async* [Service.init]():AsyncGenerator<()=>void,void,void>{yield ()=>{this.lifetime.abort();this.checking?.abort()}}
  selection():ReviewerSelection{return reviewerSelectionSchema.parse(this.config.reviewer.get())}
  async view():Promise<ReviewerView>{
   const current=this.selection(),{credentialRef:ref,revision,...settings}=current
+  if(settings.backend==='subagent'){
+   const status=this.subagentStatus(current),tested=this.errorBackend==='subagent'
+   return {settings,credentialConfigured:true,phase:this.checking?'checking':tested?'failed':status.phase,
+    error:tested?this.error:status.error,test:this.testResult}
+  }
   const configured=await this.ctx.get('credentials')?.describe(credentialRef(ref))
   return {settings,credentialConfigured:configured?.configured===true,
    phase:this.checking?'checking':this.error&&this.errorBackend==='jev'?'failed':this.verifiedRevision===revision?'ready':configured?.configured?'configured':'unconfigured',error:this.errorBackend==='jev'?this.error:null,test:this.testResult}
+ }
+ /** A provider that can start a read-only child under the plan preset with a depth cap. */
+ private subagentCapable(provider:SubagentProvider|undefined):provider is SubagentProvider{
+  return provider!==undefined&&!provider.inheritsParentContext&&provider.capabilities.agentPreset&&provider.capabilities.depthLimit
+ }
+ /** Resolve the runtime, provider and capabilities an independent review requires; explicit selections never fall back. */
+ private subagentTarget(selection:ReviewerSelection):{runtime:SubagentRuntime;name:string;provider:SubagentProvider}{
+  const runtime=this.ctx.get('subagents')
+  if(!runtime)throw new Error('子代理服务未加载，无法使用子智能体评审。')
+  const names=runtime.list(),configured=selection.subagentProvider.trim()
+  const name=configured!==''?configured:names.find(candidate=>this.subagentCapable(runtime.getProvider(candidate)))??names[0]
+  if(name===undefined)throw new Error('尚未注册子代理提供方，请在子代理设置中添加。')
+  const provider=runtime.getProvider(name)
+  if(provider===undefined)throw new Error('没有找到子代理提供方 '+name+'；请在长任务设置中选择已注册的提供方。')
+  const missing:string[]=[]
+  if(provider.inheritsParentContext||!provider.capabilities.agentPreset)missing.push('独立只读预设（agentPreset）')
+  if(!provider.capabilities.depthLimit)missing.push('深度限制（maxDepth）')
+  if((selection.subagentModel.trim()!==''||selection.subagentModelProvider.trim()!=='')&&!provider.capabilities.agentOptions)missing.push('模型指定（agentOptions）')
+  if(missing.length)throw new Error('子代理提供方 '+name+' 不支持所需的 '+missing.join('、')+'；请更换提供方或清除模型设置。')
+  return {runtime,name,provider}
+ }
+ private subagentStatus(selection:ReviewerSelection):{phase:'ready'|'unconfigured'|'failed';error:string|null}{
+  const runtime=this.ctx.get('subagents')
+  if(!runtime)return {phase:'failed',error:'子代理服务未加载。'}
+  if(selection.subagentProvider.trim()===''&&runtime.list().length===0)return {phase:'unconfigured',error:'尚未注册子代理提供方，请在子代理设置中添加。'}
+  try{this.subagentTarget(selection);return {phase:'ready',error:null}}
+  catch(error){return {phase:'failed',error:error instanceof Error?error.message:String(error)}}
  }
  async save(settings:ReviewerSettings,apiKey?:string):Promise<void>{
   const old=this.selection(),credentials=this.ctx.get('credentials')
@@ -51,13 +88,21 @@ export class Reviewers extends Service {
   if(!selection||selection.backend==='laya'){
    const status=this.ctx.get('layaController')?.status()
    if(status?.phase!=='ready')throw new Error('本地 Laya 尚未就绪：'+(status?.error??status?.phase??'未连接'))
-  }else if(!(await this.ctx.get('credentials')?.describe(credentialRef(selection.credentialRef)))?.configured)throw new Error('尚未配置 JEV 密钥，请在长任务设置中保存并校验接口。')
+  }else if(selection.backend==='subagent')this.subagentTarget(selection)
+  else if(!(await this.ctx.get('credentials')?.describe(credentialRef(selection.credentialRef)))?.configured)throw new Error('尚未配置 JEV 密钥，请在长任务设置中保存并校验接口。')
  }
  cancel():void{this.checking?.abort();this.checking=undefined}
- async test(backend:'laya'|'jev'):Promise<void>{
+ async test(backend:'laya'|'jev'|'subagent'):Promise<void>{
   if(this.checking)throw new Error('已有模型校验正在执行。')
   const current=this.selection(),control=new AbortController();this.checking=control;this.error=null;this.errorBackend=null;this.testResult=null
   try{
+   if(backend==='subagent'){
+    const selected={...current,backend};await this.require(selected)
+    if(current.revision!==this.selection().revision)throw new Error('校验期间设置已变化，请重新校验。')
+    const target=this.subagentTarget(selected),model=selected.subagentModel.trim()
+    this.testResult={backend,model:model===''?target.name:target.name+'/'+model,rate:null,elapsedMs:0,at:Date.now()}
+    return
+   }
    if(backend==='jev')this.verifiedRevision=null
    const selected={...current,backend};await this.require(selected)
    const score=await this.evaluate(selected,sample,control.signal)
@@ -68,14 +113,15 @@ export class Reviewers extends Service {
   }catch(error){const message=control.signal.aborted?'模型校验已取消。':error instanceof Error?error.message:'模型校验失败。';if(current.revision===this.selection().revision){this.error=message;this.errorBackend=backend}throw new Error(message)}
   finally{if(this.checking===control)this.checking=undefined}
  }
- async evaluate(selection:ReviewerSelection|null,request:LayaCompletionRequest,signal:AbortSignal):Promise<LayaCompletionScore>{
+ async evaluate(selection:ReviewerSelection|null,request:LayaCompletionRequest,signal:AbortSignal,agent?:Agent):Promise<LayaCompletionScore>{
   if(!selection||selection.backend==='laya'){
    const local=this.ctx.get('layaController');if(!local)throw new Error('本地 Laya 服务未加载。')
    return local.evaluateCompletion(request,AbortSignal.any([signal,this.lifetime.signal]))
   }
+  if(selection.backend==='subagent')return this.evaluateSubagent(selection,request,signal,agent)
   const key=await this.ctx.get('credentials')?.resolve(credentialRef(selection.credentialRef))
   if(!key)throw new Error('JEV 密钥不可用。')
-  const body=JSON.stringify({model:selection.model,state:{original_requirement:request.requirement,completion_candidate:request.output,execution_evidence:request.evidence,task_type:request.taskType??'execution'},questions:completionQuestions(request)})
+  const body=JSON.stringify({model:selection.model,state:{original_requirement:request.requirement,completion_candidate:request.output,execution_evidence:request.evidence,task_type:request.taskType??'execution',mandatory:request.critical===true},questions:completionQuestions(request)})
   if(Buffer.byteLength(body,'utf8')>this.config.reviewerMaxInputBytes)throw new Error('JEV 输入超过配置预算；请拆分任务，未截断需求或证据。')
   const started=Date.now(),combined=AbortSignal.any([signal,this.lifetime.signal,AbortSignal.timeout(selection.timeoutMs)])
   let response:Response
@@ -98,5 +144,39 @@ export class Reviewers extends Service {
   for(const name of ['critical','gap'] as const){const value=a[name],expected=name==='critical'?['unsupported','satisfied']:['missing','partial','evidence','constraints','defect','none'];if(Object.keys(value.probabilities).length!==expected.length||expected.some(k=>value.probabilities[k]===undefined)||Math.abs(Object.values(value.probabilities).reduce((n,p)=>n+p,0)-1)>.02)throw new Error('JEV 选择题概率不完整。')}
   return {rate:a.completion.score/4,dimensions:(['coverage','constraints','evidence'] as const).map(name=>({name,rate:a[name].score/4})),confidence:a.completion.confidence,model:parsed.model,device:'cloud',elapsedMs:Date.now()-started,
    gap:a.gap.choice,criticalSatisfied:a.critical.choice==='satisfied',json:JSON.stringify({model:parsed.model,usage:parsed.usage,completion:a.completion.score,gap:a.gap.choice,criticalSatisfied:a.critical.choice==='satisfied'})}
+ }
+ /**
+  * One read-only reviewer child. It verifies cited files itself and returns one strict JSON verdict;
+  * malformed output, cancellation or an abnormal stop never records a pass.
+  */
+ private async evaluateSubagent(selection:ReviewerSelection,request:LayaCompletionRequest,signal:AbortSignal,agent:Agent|undefined):Promise<LayaCompletionScore>{
+  if(agent===undefined)throw new Error('子智能体评审需要当前会话的主模型代理；未记录通过。')
+  const {runtime,name}=this.subagentTarget(selection)
+  const model=selection.subagentModel.trim(),modelProvider=selection.subagentModelProvider.trim(),parentProvider=agent.options.provider
+  if(modelProvider===''&&model!==''&&(parentProvider===undefined||parentProvider===null||parentProvider===''))throw new Error('当前会话未确定模型提供方，无法为子代理指定评审模型；填写评审模型厂商，或清空模型设置后重试。')
+  const started=Date.now(),timeout=AbortSignal.timeout(selection.timeoutMs)
+  const combined=AbortSignal.any([signal,this.lifetime.signal,timeout])
+  let run:PlanRun|undefined
+  try{
+   run=await startPlanSubagent(runtime,name,{label:'independent-reviewer',prompt:[{type:'text',text:subagentReviewPrompt(request)}],
+    parent:agent,maxDepth:1,agentPreset:PLAN_PRESET,signal:combined,
+    ...modelProvider!==''?{agentOptions:{provider:modelProvider,...model===''?{}:{model}}}
+      :model===''?{}:{agentOptions:{provider:parentProvider!,model}}})
+   const result=await run.result
+   combined.throwIfAborted()
+   if(result.stopReason!=='completed'&&result.stopReason!=='max-tokens')
+    throw new Error('子智能体评审未正常结束（'+result.stopReason+'）'+(result.diagnostic===undefined?'':'：'+result.diagnostic)+'；未记录通过。')
+   const text=result.output.flatMap(block=>block.type==='text'?[block.text]:[]).join('\n')
+   if(text.trim()==='')throw new Error('子智能体评审没有返回内容；未记录通过。')
+   const verdict=parseSubagentVerdict(text)
+   return {rate:verdict.rate,
+    dimensions:[{name:'coverage',rate:verdict.dimensions.coverage},{name:'constraints',rate:verdict.dimensions.constraints},{name:'evidence',rate:verdict.dimensions.evidence}],
+    confidence:verdict.confidence,model:'子代理 '+name+(modelProvider===''?'':(model===''?'/'+modelProvider:'/'+modelProvider+':'+model)),device:'subagent',elapsedMs:Date.now()-started,
+    gap:verdict.gap,criticalSatisfied:verdict.criticalSatisfied,json:JSON.stringify(verdict)}
+  }catch(error){
+   if(timeout.aborted)throw new Error('子智能体评审超时（'+selection.timeoutMs+' ms）；未记录通过。')
+   if(signal.aborted)throw error
+   throw error instanceof Error?error:new Error(String(error))
+  }finally{if(run!==undefined)await run.dispose()}
  }
 }

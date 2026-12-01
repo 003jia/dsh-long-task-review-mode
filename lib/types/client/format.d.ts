@@ -1,0 +1,41 @@
+import type { LoopFlow } from '../panel/types.ts';
+import type { BudgetLimits, JobState } from '../wire.ts';
+/** Tick once per second only while a live timer is needed; zero overhead while idle. */
+export declare function useLiveNow(enabled: boolean): number;
+/** Effective elapsed milliseconds including the currently active run segment. */
+export declare function jobLiveElapsedMs(job: JobState, now: number): number;
+/** Effective per-job ceilings combining creation snapshot and runtime extensions. */
+export declare function effectiveJobLimits(job: JobState): BudgetLimits | null;
+/** Human-readable elapsed clock (`42s`, `12:05`, `1h 24m`). */
+export declare function formatElapsedClock(ms: number): string;
+/** Format one step's duration, supporting live running steps and multi-minute turns. */
+export declare function formatStepDuration(start: number, end: number | null, now: number, secondsUnit: string): string;
+/** Compact token counter (`840`, `12.4k`, `1.25M`). */
+export declare function formatCompactCount(count: number): string;
+/** Format the frozen route and reviewer identity, including the resolved or configured model name. */
+export declare function formatReviewerSummary(job: JobState, copy: {
+    routing: string;
+    nonCoding: string;
+    selfReview: string;
+    subagentReviewer: string;
+}): string;
+export interface ReportLabels {
+    heading: string;
+    jobId: string;
+    status: string;
+    routeAndReviewer: string;
+    threshold: string;
+    elapsed: string;
+    toolCalls: string;
+    tokens: string;
+    assessments: string;
+    acceptedHeading: string;
+    none: string;
+    changesHeading: string;
+    reasonHeading: string;
+    pathsLabel: string;
+}
+/** Build a localized Markdown acceptance report for the current job. */
+export declare function buildAcceptanceReport(job: JobState, phaseText: string, reviewerText: string, now: number, labels: ReportLabels, flow?: LoopFlow): string;
+/** Trigger a browser download for a generated UTF-8 Markdown file. */
+export declare function downloadMarkdown(filename: string, content: string): void;

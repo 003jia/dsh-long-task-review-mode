@@ -1,3 +1,5 @@
+/** Durable session-bound jobs; the session journal owns persistence, independent of chat compression. */
+import { type FeedbackDecision } from './feedback.ts';
 import { type Context, Service } from '@deepseek-ai/cordis';
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import type { Agent } from '@deepseek-ai/dsh-agent';
@@ -51,6 +53,7 @@ export declare class LongTasks extends TypertRemoteService {
     verifyChanges(agent: Agent, signal: AbortSignal): Promise<void>;
     before(agent: Agent, signal: AbortSignal): Promise<void>;
     revalidate(agent: Agent, ids: string[], reason: string): void;
+    unresolvedChanges(agent: Agent): JobState['changes'];
     assertUnchanged(agent: Agent): void;
     evaluate(agent: Agent, request: LayaCompletionRequest, signal: AbortSignal): Promise<LayaCompletionScore>;
     route(agent: Agent, kind: 'coding' | 'non_coding', reason: string, signal: AbortSignal): Promise<void>;
@@ -62,6 +65,9 @@ export declare class LongTasks extends TypertRemoteService {
     snapshot(id?: string): Promise<Snapshot>;
     awaitPlanConfirmation(agent: Agent): Promise<void>;
     request(raw: Request): Promise<Snapshot>;
+    /** Admit a real follow-up through the same session driver as the composer, including cold desktop sessions. */
+    private wakeSession;
+    decideFeedback(agent: Agent, decision: FeedbackDecision, callIds: readonly string[], signal: AbortSignal): Promise<void>;
     private dispatch;
 }
 declare module '@deepseek-ai/dsh-llm' {

@@ -1,82 +1,543 @@
-/** Unified settings with explicit saves and retained drafts after failures. */
-import {useEffect,useState} from 'react'
-import {Button,Switch} from '@deepseek-ai/dsh-client-ui-primitives'
-import type {PropsRuntime,PropsLocale,InjectFace} from '@deepseek-ai/dsh-client-ui-slots'
-import type {Snapshot,Request,LoopSettings} from '../wire.ts'
-import type {LayaSettings,LayaView} from '../laya/types.ts'
-import type {ReviewerSettings,ReviewerView} from '../reviewer-wire.ts'
-import {presets} from './presets.ts'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Button, StateDot, type StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { PropsRuntime, PropsLocale, InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
+import type { ReviewerSettings } from '../reviewer-wire.ts'
+import type { Key } from './locales.ts'
+import type { LoopSettings } from '../wire.ts'
+import { currentPreset, presets } from './presets.ts'
+import { SettingsEditor } from './settings-editor.ts'
+import { Choice, Edit, Feedback, Toggle } from './SettingField.tsx'
 import css from './LongTask.module.css'
-export interface SettingsActions {act(request:Request):Promise<Snapshot>;layaStatus():Promise<LayaView>;saveLaya(settings:LayaSettings):Promise<LayaView>;reconnect():Promise<LayaView>}
-type Props=PropsRuntime<'settings.section'>&PropsLocale<'longTask'>&InjectFace<SettingsActions>
-export function Settings({act,layaStatus,saveLaya,reconnect,t}:Props){
- const [draft,setDraft]=useState<Snapshot['settings']|null>(null),[loop,setLoop]=useState<LoopSettings|null>(null)
- const [reviewer,setReviewer]=useState<ReviewerView|null>(null),[reviewerDraft,setReviewerDraft]=useState<ReviewerSettings|null>(null),[key,setKey]=useState('')
- const [laya,setLaya]=useState<LayaView|null>(null),[preferences,setPreferences]=useState<LayaSettings|null>(null)
- const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[testing,setTesting]=useState(false)
- useEffect(()=>{let live=true;void Promise.all([act({op:'settings'}),layaStatus()]).then(([s,l])=>{if(live){setDraft(s.settings);setLoop(s.loop);setReviewer(s.reviewer);setReviewerDraft(s.reviewer.settings);setLaya(l);setPreferences(l.settings)}}).catch(e=>{if(live)setError(String(e))});return()=>{live=false}},[act,layaStatus])
- const run=async(fn:()=>Promise<void>,message=t('saved'))=>{setBusy(true);setError('');setNotice('');try{await fn();setNotice(message)}catch(e){setError(String(e))}finally{setBusy(false)}}
- const test=async(backend:'laya'|'jev')=>{setTesting(true);setError('');setNotice('');try{const s=await act({op:'testReviewer',backend});setReviewer(s.reviewer);setNotice(t('testPassed'))}catch(e){setError(String(e));const s=await act({op:'settings'}).catch(()=>null);if(s)setReviewer(s.reviewer)}finally{setTesting(false)}}
- if(!draft||!preferences||!loop||!reviewer||!reviewerDraft)return <section className={css.settings}>{error?<p role="alert">{error}</p>:t('loading')}</section>
- const disabled=busy||testing,cloudDirty=JSON.stringify(reviewerDraft)!==JSON.stringify(reviewer.settings)||key!==''
- const saveAll=async()=>{setBusy(true);setError('');setNotice('');try{
-  await act({op:'save',...Object.fromEntries(Object.entries(draft).filter(([key])=>key!=='independentReview'&&key!=='confirmPlan'))} as Request)
-  setLoop((await act({op:'saveLoop',loop})).loop)
-  setDraft((await act({op:'saveReviewPolicy',enabled:draft.independentReview,nonCodingMode:draft.nonCodingMode})).settings)
-  const r=await act({op:'saveReviewer',reviewer:reviewerDraft,...key?{apiKey:key}:{}});setReviewer(r.reviewer);setReviewerDraft(r.reviewer.settings);setKey('')
-  if(JSON.stringify(preferences)!==JSON.stringify(laya?.settings)){const v=await saveLaya(preferences);setLaya(v);setPreferences(v.settings)}
-  setNotice(t('saved'))
- }catch(e){setError(String(e))}finally{setBusy(false)}}
- return <section className={css.settings}><p>{t('hint')}</p>
-  <div className={css.group}><h3>{t('reviewerTitle')}</h3><p>{t('reviewerHint')}</p>
-   {draft.independentReview&&!preferences.enabled&&<p role="status" className={css.muted}>{t('layaFirstUse')}</p>}
-   <div className={css.field}><span>{t('independentReview')}</span><Switch label={t('independentReview')} checked={draft.independentReview} disabled={disabled} onChange={value=>setDraft({...draft,independentReview:value})}/></div>
-   <label className={css.field}>{t('nonCodingMode')}<select value={draft.nonCodingMode} disabled={disabled} onChange={e=>setDraft({...draft,nonCodingMode:e.target.value as Snapshot['settings']['nonCodingMode']})}><option value="direct">{t('ncDirect')}</option><option value="selfCheck">{t('ncSelfCheck')}</option><option value="independent">{t('ncIndependent')}</option></select></label>
-   <p>{t('routingHint')}</p><p className={css.muted}>{t('checksHint')}</p>
-   <p>{t('service')}: {reviewer.settings.backend==='jev'?t('cloudJev'):t('localLaya')} · {reviewer.settings.backend==='jev'?t(reviewer.phase):laya?t(laya.phase):t('loading')}</p>
-   <label className={css.field}>{t('reviewerBackend')}<select value={reviewerDraft.backend} disabled={disabled} onChange={e=>setReviewerDraft({...reviewerDraft,backend:e.target.value as ReviewerSettings['backend']})}><option value="laya">{t('localLaya')}</option><option value="jev">{t('cloudJev')}</option></select></label>
-   
-   <details open={reviewerDraft.backend==='jev'||error?true:undefined}><summary>{t('cloudJev')}</summary>
-    <p>{t('jevProtocol')}</p><p>{t('cloudStatus')}: {t(reviewer.phase)} · {reviewer.credentialConfigured?t('keySaved'):t('keyMissing')}</p>
-    <label className={css.field}>{t('endpoint')}<input type="url" value={reviewerDraft.endpoint} onChange={e=>setReviewerDraft({...reviewerDraft,endpoint:e.target.value})}/></label>
-    <label className={css.field}>{t('jevModel')}<input value={reviewerDraft.model} onChange={e=>setReviewerDraft({...reviewerDraft,model:e.target.value})}/></label>
-    <label className={css.field}>{t('apiKey')}<input type="password" autoComplete="new-password" value={key} placeholder={reviewer.credentialConfigured?t('keyKeep'):t('keyMissing')} onChange={e=>setKey(e.target.value)}/></label>
-    <label className={css.field}>{t('jevTimeout')}<input type="number" min="1000" value={reviewerDraft.timeoutMs} onChange={e=>setReviewerDraft({...reviewerDraft,timeoutMs:Number(e.target.value)})}/></label>
-    <div className={css.field}><span>{t('jevCodeEvidence')}</span><Switch label={t('jevCodeEvidence')} checked={reviewerDraft.codeEvidence} disabled={disabled} onChange={value=>setReviewerDraft({...reviewerDraft,codeEvidence:value})}/></div>
-    <p className={css.muted}>{t('cloudHint')}</p><Button disabled={disabled||cloudDirty||!reviewer.credentialConfigured} onClick={()=>void test('jev')}>{t('testJev')}</Button>
-    {cloudDirty&&<p className={css.muted}>{t('saveBeforeTest')}</p>}
-   </details>
-   <details open={error?true:undefined}><summary>{t('localLaya')}</summary>
-    <p>{t('service')}: {laya?t(laya.phase):t('loading')} · {t('actualDevice')}: {laya?.actualDevice??'—'}</p>{laya?.error&&<p role="alert" className={css.error}>{laya.error}</p>}
-    <div className={css.field}><span>{t('enabled')}</span><Switch label={t('enabled')} checked={preferences.enabled} disabled={disabled} onChange={value=>setPreferences({...preferences,enabled:value})}/></div>
-    <label className={css.field}>{t('launcher')}<input value={preferences.launcher} onChange={e=>setPreferences({...preferences,launcher:e.target.value})}/></label>
-    <label className={css.field}>{t('device')}<select value={preferences.device} onChange={e=>setPreferences({...preferences,device:e.target.value as LayaSettings['device']})}>{['auto','cpu','mps','cuda'].map(v=><option key={v}>{v}</option>)}</select></label>
-    <label className={css.field}>{t('localModels')}<input value={preferences.models.join(', ')} onChange={e=>setPreferences({...preferences,models:e.target.value.split(',').map(v=>v.trim())})}/></label>
-    <div className={css.field}><span>{t('preload')}</span><Switch label={t('preload')} checked={preferences.preload} disabled={disabled} onChange={value=>setPreferences({...preferences,preload:value})}/></div>
-    <div className={css.field}><span>{t('offline')}</span><Switch label={t('offline')} checked={preferences.offline} disabled={disabled} onChange={value=>setPreferences({...preferences,offline:value})}/></div>
-    <label className={css.field}>{t('localTimeout')}<input type="number" min="1000" value={preferences.timeoutMs} onChange={e=>setPreferences({...preferences,timeoutMs:Number(e.target.value)})}/></label>
-    <div className={css.actions}><Button disabled={disabled} onClick={()=>void run(async()=>{setLaya(await reconnect())},t('reconnected'))}>{t('reconnect')}</Button><Button disabled={disabled||laya?.phase!=='ready'||JSON.stringify(preferences)!==JSON.stringify(laya.settings)} onClick={()=>void test('laya')}>{t('testLaya')}</Button></div>
-    <details><summary>{t('availableTools')} ({laya?.tools.length??0})</summary>{laya?.tools.map(tool=><details key={tool.name}><summary>{tool.name}</summary><p>{tool.description}</p><pre className={css.code}>{tool.schema}</pre></details>)}</details>
-   </details>
-   {testing&&<p role="status">{t('checking')} <Button onClick={()=>void act({op:'cancelReviewerTest'}).catch(e=>setError(String(e)))}>{t('cancelTest')}</Button></p>}
-   {reviewer.test&&<p role="status">{reviewer.test.backend==='jev'?'JEV':'Laya'} · {reviewer.test.model??'—'} · {(reviewer.test.rate*100).toFixed(1)}% · {reviewer.test.elapsedMs} ms · {t('testSample')}</p>}
-  </div>
-  <div className={css.group}><h3>{t('budgetsTitle')}</h3><p className={css.muted}>{t('budgetScopeHint')}</p>
-   {(['threshold','noProgressLimit','maxToolCalls','maxAssessments','maxMinutes'] as const).map((name,i)=><label key={name} className={css.field}>{t((['threshold','noProgress','tools','assessments','minutes'] as const)[i]!)}<input type="number" value={draft[name]} onChange={e=>setDraft({...draft,[name]:Number(e.target.value)})}/></label>)}
-   <details open={error?true:undefined}><summary>{t('costAdvanced')}</summary><p>{t('costHint')}</p>{(['maxModelTokens','maxCost','inputPerMillion','outputPerMillion'] as const).map((name,i)=><label key={name} className={css.field}>{t((['tokens','cost','inputPrice','outputPrice'] as const)[i]!)}<input type="number" min="0" value={draft[name]} onChange={e=>setDraft({...draft,[name]:Number(e.target.value)})}/></label>)}</details>
-   
-  </div>  <div className={css.group}><h3>{t('claudeLoop')}</h3><p>{t('presetHint')}</p>
-   <div className={css.presets}>{presets.map(p=><Button variant="outline" key={p.name} disabled={disabled} title={t(p.hint)} onClick={()=>{setLoop({...loop,...p.values});setNotice(t('staged'))}}>{t(p.name)}<span className={css.presetHint}>{t(p.hint)}</span></Button>)}</div>
-   <p>{t('currentLoop')}: {loop.maxToolTurns===0?t('unlimited'):loop.maxToolTurns} {t('toolSteps')} · {Math.round(loop.snipAtRatio*100)}% {t('trimContext')} · {loop.maxTokensRecoveryLimit} {t('resumes')}</p>
-   <label className={css.field}>{t('maxToolTurns')}<input type="number" min="0" value={loop.maxToolTurns} onChange={e=>setLoop({...loop,maxToolTurns:Number(e.target.value)})}/></label>
-   <label className={css.field}>{t('loopScope')}<select value={loop.scope} disabled={disabled} onChange={e=>setLoop({...loop,scope:e.target.value as LoopSettings['scope']})}><option value="long">{t('scopeLong')}</option><option value="all">{t('scopeAll')}</option></select></label><p className={css.muted}>{t('scopeHint')}</p>
-   <div className={css.field}><span>{t('deferMcpTools')}</span><Switch label={t('deferMcpTools')} checked={loop.deferMcpTools} disabled={disabled} onChange={value=>setLoop({...loop,deferMcpTools:value})}/></div><p className={css.muted}>{t('toolHint')}</p><p className={css.muted}>{t('deferHint')}</p>
-   <div className={css.field}><span>{t('confirmPlan')}</span><Switch label={t('confirmPlan')} checked={loop.confirmPlan} disabled={disabled} onChange={value=>setLoop({...loop,confirmPlan:value})}/></div>
-   <details open={error?true:undefined}><summary>{t('loopAdvanced')}</summary>
-    {(['snipAtRatio','compactAtRatio','turnTokenBudget','budgetCompletionRatio','budgetDiminishingDelta','maxTokensRecoveryLimit','layaReviewMaxRepairs','layaReviewTimeoutMs','layaReviewStallRounds'] as const).map(name=><label key={name} className={css.field}>{t(name)}<input type="number" min="0" step={name.endsWith('Ratio')?'0.05':'1'} value={loop[name]} onChange={e=>setLoop({...loop,[name]:Number(e.target.value)})}/></label>)}
-    <label className={css.field}>{t('planAgentModel')}<input value={loop.planAgentModel??''} onChange={e=>setLoop({...loop,planAgentModel:e.target.value||null})}/></label><p className={css.muted}>{t('loopAdvancedHint')}</p>
-   </details>
-  </div>
-<Button disabled={disabled} onClick={()=>void saveAll()}>{t('saveAll')}</Button>{error&&<p role="alert" className={css.error}>{error}</p>}{notice&&<p role="status">{notice}</p>}
- </section>
+
+type Props = PropsRuntime<'settings.section'> & PropsLocale<'longTask'> & InjectFace<{ editor: SettingsEditor }>
+
+const budgetFields = [
+  ['threshold', 'threshold', 0, 100, 'any'],
+  ['noProgressLimit', 'noProgress', 1, 20, 1],
+  ['maxToolCalls', 'tools', 1, 100000, 1],
+  ['maxAssessments', 'assessments', 1, 10000, 1],
+  ['maxMinutes', 'minutes', 1, 10080, 'any'],
+] as const
+
+const costFields = [
+  ['maxModelTokens', 'tokens', 1000, 1000000000],
+  ['maxCost', 'cost', 0, 1000000],
+  ['inputPerMillion', 'inputPrice', 0, 1000000],
+  ['outputPerMillion', 'outputPrice', 0, 1000000],
+] as const
+
+const loopFields = [
+  ['snipAtRatio', 0, 1, 'any'],
+  ['compactAtRatio', 0, 1, 'any'],
+  ['turnTokenBudget', 0, 1000000000, 1],
+  ['budgetCompletionRatio', 0, 1, 'any'],
+  ['budgetDiminishingDelta', 0, 1000000000, 1],
+  ['maxTokensRecoveryLimit', 0, 1000, 1],
+  ['layaReviewMaxRepairs', 0, 10, 1],
+  ['layaReviewTimeoutMs', 1000, 3600000, 1],
+  ['layaReviewStallRounds', 0, 100, 1],
+] as const
+
+function serviceDot(phase: string): StateDotState {
+  if (phase === 'ready') return 'done'
+  if (phase === 'connecting' || phase === 'checking') return 'ongoing'
+  if (phase === 'failed') return 'error'
+  if (phase === 'configured') return 'warning'
+  return 'idle'
+}
+
+export function Settings({ editor, t }: Props) {
+  useSyncExternalStore(editor.subscribe, editor.version)
+  useEffect(() => { void editor.open() }, [editor])
+  const presetRevision = useRef(0)
+  const revision = presetRevision.current
+  const [testing, setTesting] = useState(false)
+  const [reconnecting, setReconnecting] = useState(false)
+  const [actionError, setActionError] = useState('')
+  const [notice, setNotice] = useState('')
+  const groups = editor.groups, reviewer = editor.reviewer, laya = editor.laya
+  const loadError = editor.loadError && (
+    <p role="alert" className={css.error}>
+      {editor.loadError} <Button variant="outline" onClick={() => void editor.open()}>{t('retry')}</Button>
+    </p>
+  )
+  if (!groups || !reviewer || !laya) {
+    return <section className={css.settings}>{loadError || <p className={css.muted}>{t('loading')}</p>}</section>
+  }
+
+  const { policy, delegation, budget, cost, loop } = groups
+  const review = groups.reviewer, local = groups.laya
+  const remote = review.value, prefs = local.value
+  const activePreset = currentPreset(loop.saved)
+
+  // A preset supersedes an unfinished edit to the same parameter, including invalid local text.
+  const editParameter = (patch: Partial<LoopSettings>, name: Key) => {
+    if (revision === presetRevision.current || !(name in presets[0].values)) loop.change(patch, name)
+  }
+
+  const reviewBusy = testing || review.state === 'saving' || review.state === 'error'
+  const localBusy = reconnecting || testing || local.state === 'saving' || local.state === 'error'
+
+  const test = async (backend: ReviewerSettings['backend']) => {
+    setTesting(true); setActionError(''); setNotice('')
+    try {
+      const snapshot = await editor.actions.act({ op: 'testReviewer', backend })
+      editor.reviewer = snapshot.reviewer
+      setNotice(t('testPassed'))
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error))
+      const snapshot = await editor.actions.act({ op: 'settings' }).catch(() => null)
+      if (snapshot) editor.reviewer = snapshot.reviewer
+    } finally {
+      editor.notify()
+      setTesting(false)
+    }
+  }
+
+  const reconnect = async () => {
+    setReconnecting(true); setActionError(''); setNotice('')
+    try {
+      const nextLaya = await editor.actions.reconnect()
+      editor.laya = nextLaya
+      if (nextLaya.phase === 'ready') setNotice(t('reconnected'))
+      else setActionError(nextLaya.error || t('reconnectFailed'))
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error))
+    } finally {
+      editor.notify()
+      setReconnecting(false)
+    }
+  }
+
+  const enableLayaQuick = () => {
+    setActionError(''); setNotice('')
+    local.change({ enabled: true }, 'enabled')
+  }
+
+  const activePhase = remote.backend === 'laya' ? laya.phase : reviewer.phase
+
+  return (
+    <section className={css.settings}>
+      {loadError}
+      <p className={css.muted}>{t('autoSaveHint')}</p>
+
+      <div className={css.group}>
+        <h3>{t('reviewerTitle')}</h3>
+        <p className={css.muted}>{t('reviewerHint')}</p>
+
+        {policy.value.independentReview && remote.backend === 'laya' && !prefs.enabled && (
+          <div role="status" className={css.warningBanner} data-laya-disabled-warning="">
+            <span>{t('layaFirstUse')}</span>
+            <Button variant="outline" disabled={localBusy} onClick={enableLayaQuick}>{t('enableLayaNow')}</Button>
+          </div>
+        )}
+
+        <Toggle
+          name="independentReview"
+          t={t}
+          group={policy}
+          value={policy.value.independentReview}
+          change={v => policy.change({ independentReview: v }, 'independentReview')}
+        />
+        <Choice
+          name="nonCodingMode"
+          t={t}
+          group={policy}
+          value={policy.value.nonCodingMode}
+          options={[['direct', t('ncDirect')], ['selfCheck', t('ncSelfCheck')], ['independent', t('ncIndependent')]]}
+          change={v => policy.change({ nonCodingMode: v }, 'nonCodingMode')}
+        />
+        <p className={css.muted}>{t('routingHint')}</p>
+        <p className={css.muted}>{t('checksHint')}</p>
+
+        <Choice
+          name="reviewerBackend"
+          t={t}
+          group={review}
+          disabled={testing}
+          value={remote.backend}
+          options={[['laya', t('localLaya')], ['jev', t('cloudJev')], ['subagent', t('subagentReviewer')]]}
+          change={v => { setActionError(''); setNotice(''); review.change({ backend: v }, 'reviewerBackend') }}
+        />
+
+        <div className={css.backendPanel} data-active-backend={remote.backend}>
+          <div className={css.backendStatusRow}>
+            <StateDot state={serviceDot(activePhase)} size={activePhase === 'connecting' || activePhase === 'checking' ? 12 : 8} />
+            <strong>{t(remote.backend === 'jev' ? 'cloudJev' : remote.backend === 'subagent' ? 'subagentReviewer' : 'localLaya')}</strong>
+            <span className={css.muted}>· {t(activePhase as Key)}</span>
+            {remote.backend === 'laya' && laya.actualDevice && (
+              <span className={css.muted}>· {t('actualDevice')}: {laya.actualDevice}</span>
+            )}
+          </div>
+
+          {remote.backend === 'laya' && (
+            <>
+              {laya.error && <p role="alert" className={css.error}>{laya.error}</p>}
+              <Toggle
+                name="enabled"
+                t={t}
+                group={local}
+                value={prefs.enabled}
+                disabled={testing || reconnecting}
+                change={enabled => local.change({ enabled }, 'enabled')}
+              />
+              <Edit
+                name="launcher"
+                t={t}
+                group={local}
+                required
+                value={prefs.launcher}
+                disabled={testing || reconnecting}
+                change={launcher => local.change({ launcher }, 'launcher')}
+              />
+              <Choice
+                name="device"
+                t={t}
+                group={local}
+                value={prefs.device}
+                disabled={testing || reconnecting}
+                options={[
+                  ['auto', t('deviceAuto')],
+                  ['cpu', t('deviceCpu')],
+                  ['mps', t('deviceMps')],
+                  ['cuda', t('deviceCuda')],
+                ]}
+                change={device => local.change({ device }, 'device')}
+              />
+              <Edit
+                name="localModels"
+                t={t}
+                group={local}
+                required
+                value={prefs.models.join(', ')}
+                disabled={testing || reconnecting}
+                change={v => local.change({ models: v.split(',').map(name => name.trim()) }, 'localModels')}
+              />
+              {(['preload', 'offline'] as const).map(name => (
+                <Toggle
+                  key={name}
+                  name={name}
+                  t={t}
+                  group={local}
+                  value={prefs[name]}
+                  disabled={testing || reconnecting}
+                  change={v => local.change({ [name]: v }, name)}
+                />
+              ))}
+              <Edit
+                name="localTimeout"
+                t={t}
+                group={local}
+                type="number"
+                min={1000}
+                max={3600000}
+                value={prefs.timeoutMs}
+                disabled={testing || reconnecting}
+                change={v => local.change({ timeoutMs: Number(v) }, 'localTimeout')}
+              />
+              <div className={css.actions}>
+                <Button variant="outline" disabled={localBusy} onClick={() => void reconnect()}>{t('reconnect')}</Button>
+                <Button variant="outline" disabled={localBusy || laya.phase !== 'ready'} onClick={() => void test('laya')}>{t('testLaya')}</Button>
+              </div>
+              {laya.tools.length > 0 && (
+                <details className={css.subDetails}>
+                  <summary>{t('availableTools')} ({laya.tools.length})</summary>
+                  {laya.tools.map(tool => (
+                    <details key={tool.name} className={css.subDetails}>
+                      <summary>{tool.name}</summary>
+                      <p className={css.muted}>{tool.description}</p>
+                      <pre className={css.code}>{tool.schema}</pre>
+                    </details>
+                  ))}
+                </details>
+              )}
+            </>
+          )}
+
+          {remote.backend === 'jev' && (
+            <>
+              <p className={css.muted}>{t('jevProtocol')} · {t(reviewer.credentialConfigured ? 'keySaved' : 'keyMissing')}</p>
+              {reviewer.error && <p role="alert" className={css.error}>{reviewer.error}</p>}
+              <Edit
+                name="endpoint"
+                t={t}
+                group={review}
+                value={remote.endpoint}
+                disabled={testing}
+                change={endpoint => review.change({ endpoint, apiKey: '' }, 'endpoint')}
+              />
+              <Edit
+                name="jevModel"
+                t={t}
+                group={review}
+                required
+                value={remote.model}
+                disabled={testing}
+                change={model => review.change({ model }, 'jevModel')}
+              />
+              <Edit
+                name="apiKey"
+                t={t}
+                group={review}
+                type="password"
+                autoComplete="new-password"
+                value={remote.apiKey}
+                placeholder={t(reviewer.credentialConfigured ? 'keyKeep' : 'keyMissing')}
+                disabled={testing}
+                change={key => { if (key.trim() || remote.apiKey) review.change({ apiKey: key.trim(), endpoint: remote.endpoint }, 'apiKey') }}
+              />
+              <Edit
+                name="jevTimeout"
+                t={t}
+                group={review}
+                type="number"
+                min={1000}
+                max={3600000}
+                value={remote.timeoutMs}
+                disabled={testing}
+                change={v => review.change({ timeoutMs: Number(v) }, 'jevTimeout')}
+              />
+              <Toggle
+                name="jevCodeEvidence"
+                t={t}
+                group={review}
+                disabled={testing}
+                value={remote.codeEvidence}
+                change={v => review.change({ codeEvidence: v }, 'jevCodeEvidence')}
+              />
+              <p className={css.muted}>{t('cloudHint')}</p>
+              <div className={css.actions}>
+                <Button variant="outline" disabled={reviewBusy || !reviewer.credentialConfigured} onClick={() => void test('jev')}>{t('testJev')}</Button>
+              </div>
+            </>
+          )}
+
+          {remote.backend === 'subagent' && (
+            <>
+              <p className={css.muted}>{t('subagentHint')}</p>
+              {reviewer.error && <p role="alert" className={css.error}>{reviewer.error}</p>}
+              {([
+                ['subagentProvider', 'subagentProviderAuto'],
+                ['subagentModelProvider', 'subagentModelProviderInherit'],
+                ['subagentModel', 'subagentModelInherit'],
+              ] as const).map(([name, placeholder]) => (
+                <Edit
+                  key={name}
+                  name={name}
+                  t={t}
+                  group={review}
+                  value={remote[name]}
+                  disabled={testing}
+                  placeholder={t(placeholder)}
+                  change={value => review.change({ [name]: value }, name)}
+                />
+              ))}
+              <Edit
+                name="subagentTimeout"
+                t={t}
+                group={review}
+                type="number"
+                min={1000}
+                max={3600000}
+                value={remote.timeoutMs}
+                disabled={testing}
+                change={v => review.change({ timeoutMs: Number(v) }, 'subagentTimeout')}
+              />
+              <div className={css.actions}>
+                <Button variant="outline" disabled={reviewBusy} onClick={() => void test('subagent')}>{t('testSubagent')}</Button>
+              </div>
+            </>
+          )}
+
+          {testing && (
+            <p role="status" className={css.muted}>
+              {t('checking')}{' '}
+              <Button variant="outline" onClick={() => void editor.actions.act({ op: 'cancelReviewerTest' }).catch(e => setActionError(String(e)))}>
+                {t('cancelTest')}
+              </Button>
+            </p>
+          )}
+          {actionError && <p role="alert" className={css.error}>{actionError}</p>}
+          {notice && <p role="status" className={css.successNote}>{notice}</p>}
+          {reviewer.test && (
+            <p role="status" className={css.muted}>
+              {reviewer.test.backend === 'jev' ? 'JEV' : reviewer.test.backend === 'subagent' ? t('subagentReviewer') : 'Laya'}
+              {' · '}{reviewer.test.model ?? '—'} · {reviewer.test.rate == null ? '—' : (reviewer.test.rate * 100).toFixed(1) + '%'}
+              {' · '}{reviewer.test.elapsedMs} ms · {t('testSample')}
+            </p>
+          )}
+        </div>
+
+        <details open={policy.value.reviewerArbitration || undefined}>
+          <summary>{t('arbitrationAdvanced')}</summary>
+          <Toggle
+            name="reviewerArbitration"
+            t={t}
+            group={policy}
+            value={policy.value.reviewerArbitration}
+            change={v => policy.change({ reviewerArbitration: v }, 'reviewerArbitration')}
+          />
+          <Edit
+            name="arbitrationMargin"
+            t={t}
+            group={policy}
+            type="number"
+            min={0}
+            max={20}
+            step="any"
+            value={policy.value.reviewerArbitrationMargin}
+            disabled={!policy.value.reviewerArbitration}
+            change={v => policy.change({ reviewerArbitrationMargin: Number(v) }, 'arbitrationMargin')}
+          />
+          <p className={css.muted}>{t('arbitrationHint')}</p>
+        </details>
+      </div>
+
+      <div className={css.group}>
+        <h3>{t('parallelTitle')}</h3>
+        <p className={css.muted}>{t('parallelHint')}</p>
+        <Toggle
+          name="autoDelegate"
+          t={t}
+          group={delegation}
+          value={delegation.value.autoDelegate}
+          change={v => delegation.change({ autoDelegate: v }, 'autoDelegate')}
+        />
+        <Edit
+          name="maxDelegates"
+          t={t}
+          group={delegation}
+          type="number"
+          min={1}
+          max={8}
+          value={delegation.value.maxDelegates}
+          disabled={!delegation.value.autoDelegate}
+          change={v => delegation.change({ maxDelegates: Number(v) }, 'maxDelegates')}
+        />
+        <p className={css.muted}>{t('delegateHint')}</p>
+      </div>
+
+      <div className={css.group}>
+        <h3>{t('budgetsTitle')}</h3>
+        <p className={css.muted}>{t('budgetScopeHint')}</p>
+        {budgetFields.map(([key, name, min, max, step]) => (
+          <Edit
+            key={key}
+            name={name}
+            t={t}
+            group={budget}
+            type="number"
+            min={min}
+            max={max}
+            step={step}
+            value={budget.value[key]}
+            change={v => budget.change({ [key]: Number(v) }, name)}
+          />
+        ))}
+        <details>
+          <summary>{t('costAdvanced')}</summary>
+          <p className={css.muted}>{t('costHint')}</p>
+          {costFields.map(([key, name, min, max]) => (
+            <Edit
+              key={key}
+              name={name}
+              t={t}
+              group={cost}
+              type="number"
+              min={min}
+              max={max}
+              step="any"
+              value={cost.value[key]}
+              change={v => cost.change({ [key]: Number(v) }, name)}
+            />
+          ))}
+        </details>
+      </div>
+
+      <div className={css.group}>
+        <h3>{t('claudeLoop')}</h3>
+        <p className={css.muted}>{t('presetHint')}</p>
+        <div className={css.presets} role="group" aria-label={t('claudeLoop')}>
+          {presets.map(p => (
+            <Button
+              variant="outline"
+              key={p.name}
+              className={css.presetButton}
+              aria-pressed={activePreset === p}
+              onClick={() => { presetRevision.current++; loop.change(p.values, p.name) }}
+            >
+              <span>{activePreset === p && <span className={css.presetCheck} aria-hidden="true">✓ </span>}{t(p.name)}</span>
+              <span className={css.presetHint}>{t(p.hint)}</span>
+            </Button>
+          ))}
+        </div>
+        <p className={css.presetStatus} role="status">
+          {t('currentLoop')} <strong>{t(activePreset?.name ?? 'customPreset')}</strong>
+        </p>
+        {presets.map(p => <Feedback key={p.name} name={p.name} group={loop} t={t} />)}
+        <Edit
+          key={'turns-' + revision}
+          name="maxToolTurns"
+          t={t}
+          group={loop}
+          type="number"
+          min={0}
+          max={100000}
+          value={loop.value.maxToolTurns}
+          change={v => editParameter({ maxToolTurns: Number(v) }, 'maxToolTurns')}
+        />
+        <Choice
+          name="loopScope"
+          t={t}
+          group={loop}
+          value={loop.value.scope}
+          options={[['long', t('scopeLong')], ['all', t('scopeAll')]]}
+          change={scope => loop.change({ scope }, 'loopScope')}
+        />
+        <p className={css.muted}>{t('scopeHint')}</p>
+        <Toggle
+          name="deferMcpTools"
+          t={t}
+          group={loop}
+          value={loop.value.deferMcpTools}
+          change={v => loop.change({ deferMcpTools: v }, 'deferMcpTools')}
+        />
+        <p className={css.muted}>{t('toolHint')}</p>
+        <p className={css.muted}>{t('deferHint')}</p>
+        <Toggle
+          name="confirmPlan"
+          t={t}
+          group={loop}
+          value={loop.value.confirmPlan}
+          change={v => loop.change({ confirmPlan: v }, 'confirmPlan')}
+        />
+        <details>
+          <summary>{t('loopAdvanced')}</summary>
+          {loopFields.map(([name, min, max, step]) => (
+            <Edit
+              key={name in presets[0].values ? name + revision : name}
+              name={name}
+              t={t}
+              group={loop}
+              type="number"
+              min={min}
+              max={max}
+              step={step}
+              value={loop.value[name]}
+              change={v => editParameter({ [name]: Number(v) }, name)}
+            />
+          ))}
+          <Edit
+            key={'plan-' + revision}
+            name="planAgentModel"
+            t={t}
+            group={loop}
+            value={loop.value.planAgentModel ?? ''}
+            change={v => editParameter({ planAgentModel: v.trim() || null }, 'planAgentModel')}
+          />
+          <p className={css.muted}>{t('loopAdvancedHint')}</p>
+        </details>
+      </div>
+    </section>
+  )
 }

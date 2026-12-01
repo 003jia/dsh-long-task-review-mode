@@ -20,6 +20,6 @@ export default (input: Parameters<typeof preset>[0]) => preset(input).map(config
         if (name.startsWith('@deepseek-ai/') && !shared.has(name)) throw new Error(`Unsupported browser value import: ${name}`)
         return null
       },
-      load(id:string){if(id==='\0long-task-controls')return ['Button','Switch','Menu'].map(name=>`export {${name}} from ${JSON.stringify(resolve(dshSource,'packages/client/ui-primitives/src/'+name+'.tsx'))};`).join('\n')},
+      load(id:string){if(id==='\0long-task-controls')return ['Button','Switch','Menu','Modal','StateDot','SegmentedControl'].map(name=>`export {${name}} from ${JSON.stringify(resolve(dshSource,'packages/client/ui-primitives/src/'+name+'.tsx'))};`).join('\n')},
     }],
   } : { ...config, target: 'es2022' })

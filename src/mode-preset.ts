@@ -1,8 +1,17 @@
 /** Add one native choice using the deployment's existing Standard composition. */
 import {Service,type Context} from '@deepseek-ai/cordis'
-import {entryListSchema} from '@deepseek-ai/cordis-plugin-include'
+import * as include from '@deepseek-ai/cordis-plugin-include'
 import {entryListProblem,type PresetDefinition} from '@deepseek-ai/dsh-agent-preset-registry'
 import {load} from 'js-yaml'
+// DSH 0.2.3 parses the entry-list dialect with parseEntryYaml; earlier runtimes only
+// export the schema, so the same plugin build must support both Host versions.
+const dialect:{
+ parseEntryYaml?:(content:string)=>unknown
+ entryListSchema:typeof include.entryListSchema
+}=include
+function parseEntryList(content:string):unknown{
+ return dialect.parseEntryYaml?dialect.parseEntryYaml(content):load(content,{schema:dialect.entryListSchema})
+}
 export const LONG_TASK_PRESET='long-task'
 export const PLAN_PRESET='long-task-plan'
 function checkRows(value:unknown):asserts value is PresetDefinition['plugins']{
@@ -13,7 +22,7 @@ export class LongTaskPreset {
  constructor(private ctx:Context){}
  async* [Service.init](){
   const document=await this.ctx.agentPresets.readDocument('standard')
-  const plugins=load(document.content,{schema:entryListSchema});checkRows(plugins)
+  const plugins=parseEntryList(document.content);checkRows(plugins)
   yield await this.ctx.agentPresets.register({id:LONG_TASK_PRESET,name:'长任务模式',
    description:'先判断是否为代码任务，再按验收开关选择 plan.md 与 Laya/Jev 验收或主模型自检；非代码任务正常回答。',order:1.5,plugins})
   yield await this.ctx.agentPresets.register({id:PLAN_PRESET,name:'长任务规划子代理',

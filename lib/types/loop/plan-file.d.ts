@@ -79,13 +79,15 @@ export declare const planTemplate: string;
  * @param taskLimit - configured maximum task count.
  * @returns the authoritative plan document.
  */
-export declare function parsePlan(content: string, taskLimit: number): PlanDocument;
+export declare function parsePlan(content: string, taskLimit: number, previous?: PlanDocument): PlanDocument;
 /**
  * Hash the complete file, including explanatory Markdown.
  * @param content - complete file text.
  * @returns SHA-256 identifying the imported file.
  */
 export declare function planHash(content: string): string;
+/** Compare the accepted goal and scope independently of Markdown formatting and task edits. */
+export declare function planScopeHash(document: PlanDocument): string;
 /**
  * Derive immutable task definitions while preserving progress of unchanged tasks.
  * @param plan - validated document.
@@ -94,9 +96,16 @@ export declare function planHash(content: string): string;
  */
 export declare function planTasks(plan: PlanDocument, previous: readonly LayaTaskItem[]): LayaTaskItem[];
 /**
+ * Reject a first coding plan that cannot exercise the independent gate. Opinion-only plans
+ * can pass without code evidence, and a plan without a critical item has no mandatory veto.
+ * Existing accepted plans are checked only when first imported so running jobs keep their history.
+ * @param plan - validated plan document from the initial import.
+ */
+export declare function assertCodingPlan(plan: PlanDocument): void;
+/**
  * Validate an explicit revision without deleting or weakening accepted scope.
  * @param old - prior accepted document.
  * @param next - replacement document read from the same file.
  * @returns IDs to reopen, before dependency expansion.
  */
-export declare function revisedTasks(old: PlanDocument, next: PlanDocument): string[];
+export declare function revisedTasks(old: PlanDocument, next: PlanDocument, approvedBeforeFeedback?: ReadonlySet<string>): string[];

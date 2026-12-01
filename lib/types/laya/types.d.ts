@@ -107,6 +107,8 @@ export interface LayaCompletionScore {
 /** Per-item judgment retained with the exact requirement and submitted evidence references. */
 export interface LayaTaskAssessment extends LayaTaskItem {
     fingerprint: string;
+    /** Digest of the deterministic checks the cached judgment was based on. */
+    checksHash?: string | undefined;
     score: LayaCompletionScore | null;
     passed: boolean;
     reason: string;
@@ -121,7 +123,7 @@ export interface LayaCompletionReview {
     outputSeq: SessionSeq | null;
     threshold: number;
     maxRepairs: number;
-    outcome: 'progress' | 'passed' | 'repair' | 'blocked' | 'error';
+    outcome: 'progress' | 'passed' | 'repair' | 'blocked' | 'error' | 'borderline';
     error: string | null;
     requirement: string;
     output: string;
@@ -133,7 +135,7 @@ export interface LayaCompletionReview {
     passedItems?: number | undefined;
     totalItems?: number | undefined;
     /** Primary-model self assessments are separate from Laya judgments. */
-    reviewer?: 'laya' | 'jev' | 'primary' | undefined;
+    reviewer?: 'laya' | 'jev' | 'subagent' | 'primary' | undefined;
     /** Items actually scored in this receipt; cached items are excluded. */
     assessedTaskIds?: string[] | undefined;
     /** First item still awaiting approval in the plan's order. */
@@ -144,6 +146,8 @@ export interface LayaCompletionReview {
     progressKey?: string | undefined;
     /** A blocked outcome caused by repeated unchanged repair candidates. */
     stalled?: boolean | undefined;
+    /** This row is a primary-model borderline arbitration, not an independent judgment. */
+    arbitration?: boolean | undefined;
 }
 /** Existing local MCP provider's completion-scoring face. */
 export interface LayaCompletionEvaluator {
@@ -184,6 +188,7 @@ declare module '@deepseek-ai/dsh-llm' {
         };
         'laya-task-list': {
             kind: 'laya-task-list';
+            appliedFeedbackRevision?: boolean;
             form: 'notice';
             summary: string;
             turn: number;
@@ -224,7 +229,7 @@ export interface LayaResult {
 declare module '@deepseek-ai/dsh-typert-protocol' {
     interface TypertRemoteMap {
         'laya/status': () => Promise<RemoteResult<LayaView>>;
-        'laya/save': (settings: LayaSettings) => Promise<RemoteResult<LayaView>>;
+        'laya/save': (settings: Partial<LayaSettings>) => Promise<RemoteResult<LayaView>>;
         'laya/reconnect': () => Promise<RemoteResult<LayaView>>;
         'laya/refresh': () => Promise<RemoteResult<LayaView>>;
         'laya/run': (request: LayaRequest) => Promise<RemoteResult<LayaResult>>;

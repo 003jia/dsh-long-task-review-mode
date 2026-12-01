@@ -11,7 +11,7 @@ const {mountRootInclude,readProfilePatches}=await import('@deepseek-ai/dsh-app-b
 const load=async name=>{const m=await import(formalRequire.resolve('@deepseek-ai/'+name));return m.default??m}
 const root=realpathSync(mkdtempSync(join(tmpdir(),'dsh-checks-'))),ctx=new Context(),handles=[],checks=[]
 ctx.baseUrl=pathToFileURL(root+'/').href;mkdirSync(join(root,'home'))
-ctx.provide('profileContext',{home:join(root,'home'),dir:root,name:'fixture',cwd:root,patchPath:join(root,'cordis.patch.yml'),installAnchor:join(root,'package.json'),startedBundles:[],overlays:[]})
+ctx.provide('profileContext',{home:join(root,'home'),dir:root,name:'fixture',cwd:root,patchPath:join(root,'cordis.patch.yml'),installAnchor:join(root,'package.json'),startedBundles:[],overlays:[],overlayPaths:[]})
 writeFileSync(join(root,'cordis.patch.yml'),'[]');writeFileSync(join(root,'package.json'),'{}')
 const approvals=[],executed=[]
 let policy='ask',outcome='denied'
@@ -30,11 +30,11 @@ try{
  await ctx.longTasks.request({op:'long',sessionId:owner.agent.id})
  const item={id:'T01',checks:['touch ~/probe']}
  const run=()=>ctx.claudeCompletionReviews.runItemChecks(owner.agent,item,AbortSignal.timeout(5000))
- let lines=await run()
- assert.equal(lines,null,'a denied check must fail the item')
+ let lines
+ await assert.rejects(run(),/Plan checks cannot run under the current approval policy/,'a denied check must stop the review with an actionable error')
  assert.equal(executed.length,0,'a denied check must not reach the shell')
  assert.equal(approvals.length,1);assert.match(approvals[0].reason,/touch ~\/probe/);assert.equal(approvals[0].toolName,'bash')
- checks.push('A check denied by approval never executes and fails the item')
+ checks.push('A check denied by approval never executes and stops the review with a preset-switch message')
  outcome='allowed-once';item.checks=['touch ~/probe','node --version']
  lines=await run()
  assert.ok(Array.isArray(lines)&&lines.length===2,JSON.stringify(lines))
@@ -43,8 +43,14 @@ try{
  assert.ok(Array.isArray(lines));assert.equal(executed.length,before+2,'approved commands run again without a new ask');assert.equal(approvals.length,3)
  checks.push('Approved commands run through the shell once confirmed and are reused within the job')
  policy='never';const deniedBefore=executed.length
- lines=await run();assert.equal(lines,null);assert.equal(executed.length,deniedBefore,'policy never must not execute checks')
+ await assert.rejects(run(),/Plan checks cannot run under the current approval policy/,'policy never without full access must not execute checks')
+ assert.equal(executed.length,deniedBefore,'policy never must not execute checks')
  checks.push('Approval policy never fails closed without prompting or executing')
+ ctx.provide('sandboxPolicy',{resolve:()=>({mode:'danger-full-access',workspaceRoot:root})})
+ lines=await run()
+ assert.ok(Array.isArray(lines)&&lines.length===2,'danger-full-access already grants unconfined execution, so checks run directly')
+ assert.equal(executed.length,deniedBefore+2,'full-access checks reach the shell without a new approval');assert.equal(approvals.length,3)
+ checks.push('A danger-full-access session runs plan checks directly under the never policy')
  writeFileSync(reportPath('long-task-checks-permissions-20261114.json'),JSON.stringify({checks,approvals:approvals.length,executed:executed.length},null,2))
  console.log(JSON.stringify({checks,approvals:approvals.length,executed:executed.length}))
 }finally{for(const h of handles.reverse())await h.dispose();await ctx.fiber.dispose();rmSync(root,{recursive:true,force:true})}

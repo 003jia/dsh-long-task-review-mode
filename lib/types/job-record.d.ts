@@ -16,16 +16,34 @@ export declare const jobSchema: z.ZodObject<{
         selfCheck: "selfCheck";
         independent: "independent";
     }>>;
+    reviewerArbitration: z.ZodDefault<z.ZodBoolean>;
+    reviewerArbitrationMargin: z.ZodDefault<z.ZodNumber>;
+    autoDelegate: z.ZodDefault<z.ZodBoolean>;
+    maxDelegates: z.ZodDefault<z.ZodNumber>;
     inputTurn: z.ZodDefault<z.ZodNullable<z.ZodNumber>>;
+    implementation: z.ZodDefault<z.ZodNullable<z.ZodObject<{
+        planPath: z.ZodString;
+        analysisScopeHash: z.ZodNullable<z.ZodString>;
+        kind: z.ZodOptional<z.ZodEnum<{
+            pending: "pending";
+            coding: "coding";
+            non_coding: "non_coding";
+        }>>;
+        feedbackId: z.ZodOptional<z.ZodString>;
+    }, z.core.$strip>>>;
     reviewer: z.ZodDefault<z.ZodNullable<z.ZodObject<{
         backend: z.ZodEnum<{
             laya: "laya";
             jev: "jev";
+            subagent: "subagent";
         }>;
         endpoint: z.ZodString;
         model: z.ZodString;
         timeoutMs: z.ZodNumber;
         codeEvidence: z.ZodDefault<z.ZodBoolean>;
+        subagentProvider: z.ZodDefault<z.ZodString>;
+        subagentModelProvider: z.ZodDefault<z.ZodString>;
+        subagentModel: z.ZodDefault<z.ZodString>;
         credentialRef: z.ZodString;
         revision: z.ZodString;
     }, z.core.$strict>>>;
@@ -76,6 +94,7 @@ export declare const jobSchema: z.ZodObject<{
             hash: z.ZodString;
             bytes: z.ZodNumber;
         }, z.core.$strip>>;
+        manifestVersion: z.ZodOptional<z.ZodLiteral<2>>;
     }, z.core.$strip>>;
     changes: z.ZodArray<z.ZodObject<{
         taskId: z.ZodString;

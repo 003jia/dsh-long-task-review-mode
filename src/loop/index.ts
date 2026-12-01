@@ -37,6 +37,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { CompletionReviews } from './completion-review.ts'
 import { registerDeferredTools } from './deferred-tools.ts'
+import { registerStepUpdates } from './step-updates.ts'
 import { PLAN_PRESET } from '../mode-preset.ts'
 import { startPlanSubagent } from './plan-subagent.ts'
 import type { Volatile } from '@deepseek-ai/cordis'
@@ -379,8 +380,11 @@ export async function apply(ctx: Context, config: ClaudeLoopAlignmentConfig): Pr
   } = config
 
   const completionReviews = new CompletionReviews(ctx, config)
+  registerStepUpdates(ctx)
   /** Loop mechanisms apply everywhere or only inside an explicit long-task session. */
   const inScope = (agent: Agent | undefined): boolean => {
+    // Loop mechanisms and their tools belong to primary sessions, not delegated children.
+    if (agent?.session.header.origin === 'subagent') return false
     if (scope.get() === 'all') return true
     if (agent === undefined) return false
     if (ctx.longTasks.state(agent.session).mode === 'long') return true

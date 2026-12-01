@@ -4,7 +4,6 @@ import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import type { LayaRequest, LayaSettings, LayaCompletionReview, LayaCompletionScore } from './types.ts';
 /** Package identity used by both Remote registries and the Client module loader. */
 export declare const PACKAGE = "@deepseek-ai/dsh-client-ui-laya";
-/** Validates settings received from a file or Remote caller. */
 export declare const settingsSchema: z.ZodType<LayaSettings>;
 /** Candidate budgets follow Laya's recommendation to shortlist larger choice sets. */
 export declare const requestSchema: z.ZodType<LayaRequest>;

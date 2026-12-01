@@ -28,6 +28,10 @@ export declare const requestSchema: z.ZodDiscriminatedUnion<[z.ZodObject<{
     op: z.ZodLiteral<"status">;
     sessionId: z.ZodString;
 }, z.core.$strict>, z.ZodObject<{
+    op: z.ZodLiteral<"resumeTurn">;
+    sessionId: z.ZodString;
+    jobId: z.ZodString;
+}, z.core.$strict>, z.ZodObject<{
     op: z.ZodEnum<{
         long: "long";
         ordinary: "ordinary";
@@ -42,13 +46,17 @@ export declare const requestSchema: z.ZodDiscriminatedUnion<[z.ZodObject<{
     op: z.ZodLiteral<"settings">;
 }, z.core.$strict>, z.ZodObject<{
     op: z.ZodLiteral<"saveReviewPolicy">;
-    enabled: z.ZodBoolean;
+    enabled: z.ZodOptional<z.ZodBoolean>;
     nonCodingMode: z.ZodOptional<z.ZodEnum<{
         direct: "direct";
         selfCheck: "selfCheck";
         independent: "independent";
     }>>;
     confirmPlan: z.ZodOptional<z.ZodBoolean>;
+    reviewerArbitration: z.ZodOptional<z.ZodBoolean>;
+    reviewerArbitrationMargin: z.ZodOptional<z.ZodNumber>;
+    autoDelegate: z.ZodOptional<z.ZodBoolean>;
+    maxDelegates: z.ZodOptional<z.ZodNumber>;
 }, z.core.$strict>, z.ZodObject<{
     op: z.ZodLiteral<"supplement">;
     sessionId: z.ZodString;
@@ -59,11 +67,32 @@ export declare const requestSchema: z.ZodDiscriminatedUnion<[z.ZodObject<{
         backend: z.ZodEnum<{
             laya: "laya";
             jev: "jev";
+            subagent: "subagent";
         }>;
         endpoint: z.ZodString;
         model: z.ZodString;
         timeoutMs: z.ZodNumber;
         codeEvidence: z.ZodDefault<z.ZodBoolean>;
+        subagentProvider: z.ZodDefault<z.ZodString>;
+        subagentModelProvider: z.ZodDefault<z.ZodString>;
+        subagentModel: z.ZodDefault<z.ZodString>;
+    }, z.core.$strict>;
+    apiKey: z.ZodOptional<z.ZodString>;
+}, z.core.$strict>, z.ZodObject<{
+    op: z.ZodLiteral<"patchReviewer">;
+    reviewer: z.ZodObject<{
+        backend: z.ZodOptional<z.ZodEnum<{
+            laya: "laya";
+            jev: "jev";
+            subagent: "subagent";
+        }>>;
+        endpoint: z.ZodOptional<z.ZodString>;
+        model: z.ZodOptional<z.ZodString>;
+        timeoutMs: z.ZodOptional<z.ZodNumber>;
+        codeEvidence: z.ZodOptional<z.ZodBoolean>;
+        subagentProvider: z.ZodOptional<z.ZodString>;
+        subagentModelProvider: z.ZodOptional<z.ZodString>;
+        subagentModel: z.ZodOptional<z.ZodString>;
     }, z.core.$strict>;
     apiKey: z.ZodOptional<z.ZodString>;
 }, z.core.$strict>, z.ZodObject<{
@@ -71,29 +100,30 @@ export declare const requestSchema: z.ZodDiscriminatedUnion<[z.ZodObject<{
     backend: z.ZodEnum<{
         laya: "laya";
         jev: "jev";
+        subagent: "subagent";
     }>;
 }, z.core.$strict>, z.ZodObject<{
     op: z.ZodLiteral<"cancelReviewerTest">;
 }, z.core.$strict>, z.ZodObject<{
     op: z.ZodLiteral<"saveLoop">;
     loop: z.ZodObject<{
-        deferMcpTools: z.ZodBoolean;
-        confirmPlan: z.ZodBoolean;
-        maxToolTurns: z.ZodNumber;
-        snipAtRatio: z.ZodNumber;
-        compactAtRatio: z.ZodNumber;
-        turnTokenBudget: z.ZodNumber;
-        budgetCompletionRatio: z.ZodNumber;
-        budgetDiminishingDelta: z.ZodNumber;
-        maxTokensRecoveryLimit: z.ZodNumber;
-        planAgentModel: z.ZodNullable<z.ZodString>;
-        scope: z.ZodEnum<{
+        deferMcpTools: z.ZodOptional<z.ZodBoolean>;
+        confirmPlan: z.ZodOptional<z.ZodBoolean>;
+        maxToolTurns: z.ZodOptional<z.ZodNumber>;
+        snipAtRatio: z.ZodOptional<z.ZodNumber>;
+        compactAtRatio: z.ZodOptional<z.ZodNumber>;
+        turnTokenBudget: z.ZodOptional<z.ZodNumber>;
+        budgetCompletionRatio: z.ZodOptional<z.ZodNumber>;
+        budgetDiminishingDelta: z.ZodOptional<z.ZodNumber>;
+        maxTokensRecoveryLimit: z.ZodOptional<z.ZodNumber>;
+        planAgentModel: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+        scope: z.ZodOptional<z.ZodEnum<{
             all: "all";
             long: "long";
-        }>;
-        layaReviewMaxRepairs: z.ZodNumber;
-        layaReviewTimeoutMs: z.ZodNumber;
-        layaReviewStallRounds: z.ZodNumber;
+        }>>;
+        layaReviewMaxRepairs: z.ZodOptional<z.ZodNumber>;
+        layaReviewTimeoutMs: z.ZodOptional<z.ZodNumber>;
+        layaReviewStallRounds: z.ZodOptional<z.ZodNumber>;
     }, z.core.$strict>;
 }, z.core.$strict>, z.ZodObject<{
     op: z.ZodLiteral<"extend">;
@@ -109,11 +139,11 @@ export declare const requestSchema: z.ZodDiscriminatedUnion<[z.ZodObject<{
     maxCost: z.ZodOptional<z.ZodNumber>;
     inputPerMillion: z.ZodOptional<z.ZodNumber>;
     outputPerMillion: z.ZodOptional<z.ZodNumber>;
-    threshold: z.ZodNumber;
-    noProgressLimit: z.ZodNumber;
-    maxToolCalls: z.ZodNumber;
-    maxAssessments: z.ZodNumber;
-    maxMinutes: z.ZodNumber;
+    threshold: z.ZodOptional<z.ZodNumber>;
+    noProgressLimit: z.ZodOptional<z.ZodNumber>;
+    maxToolCalls: z.ZodOptional<z.ZodNumber>;
+    maxAssessments: z.ZodOptional<z.ZodNumber>;
+    maxMinutes: z.ZodOptional<z.ZodNumber>;
     nonCodingMode: z.ZodOptional<z.ZodEnum<{
         direct: "direct";
         selfCheck: "selfCheck";
@@ -137,6 +167,7 @@ export interface Acceptance {
     score: number;
     paths: string[];
     files: FileRecord[];
+    manifestVersion?: 2;
 }
 /** Budget ceilings captured when a job starts; later global setting changes do not move them. */
 export interface BudgetLimits {
@@ -160,7 +191,17 @@ export interface JobState {
     routingReason: string;
     reviewEnabled: boolean;
     nonCodingMode: 'direct' | 'selfCheck' | 'independent';
+    reviewerArbitration: boolean;
+    reviewerArbitrationMargin: number;
+    autoDelegate: boolean;
+    maxDelegates: number;
     inputTurn: number | null;
+    implementation: {
+        planPath: string;
+        analysisScopeHash: string | null;
+        kind?: 'pending' | 'coding' | 'non_coding';
+        feedbackId?: string;
+    } | null;
     reviewer: ReviewerSelection | null;
     resolvedReviewerModel: string | null;
     resumeRequested: boolean;
@@ -212,6 +253,10 @@ export interface Snapshot {
         independentReview: boolean;
         confirmPlan: boolean;
         nonCodingMode: 'direct' | 'selfCheck' | 'independent';
+        reviewerArbitration: boolean;
+        reviewerArbitrationMargin: number;
+        autoDelegate: boolean;
+        maxDelegates: number;
         maxModelTokens: number;
         maxCost: number;
         inputPerMillion: number;

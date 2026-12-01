@@ -44,10 +44,10 @@ export interface LoopReview {
     at: number;
     threshold: number;
     maxRepairs: number;
-    outcome: 'progress' | 'passed' | 'repair' | 'blocked' | 'error';
+    outcome: 'progress' | 'passed' | 'repair' | 'blocked' | 'error' | 'borderline';
     error: string | null;
     policy?: 'task-items-v1' | 'task-items-v2' | undefined;
-    reviewer?: 'laya' | 'jev' | 'primary' | undefined;
+    reviewer?: 'laya' | 'jev' | 'subagent' | 'primary' | undefined;
     stage?: 'tasks' | 'overall' | undefined;
     items?: LoopTaskReview[] | undefined;
     passedItems?: number | undefined;

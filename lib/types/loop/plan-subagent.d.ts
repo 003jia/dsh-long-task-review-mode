@@ -1,10 +1,10 @@
 /** Plan delegation across the two desktop subagent lifecycle APIs. */
 import type { SubagentResult, SubagentStartRequest } from '@deepseek-ai/dsh-subagent';
-interface PlanRun {
+export interface PlanRun {
     readonly result: Promise<SubagentResult>;
     dispose(): Promise<void>;
 }
-interface PlanRuntime {
+export interface PlanRuntime {
     start?: (provider: string, request: SubagentStartRequest) => Promise<PlanRun>;
     startActivation?: (spec: {
         provider: string;
@@ -22,4 +22,3 @@ interface PlanRuntime {
  * @returns activation whose result and disposal belong to this tool call.
  */
 export declare function startPlanSubagent(runtime: PlanRuntime, provider: string, request: SubagentStartRequest): Promise<PlanRun>;
-export {};

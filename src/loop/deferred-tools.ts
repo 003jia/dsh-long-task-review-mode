@@ -6,6 +6,7 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
+import { guardDenial } from '../guard-denial.ts'
 
 interface Selection { names: string[]; pending: Record<string, string> }
 declare module '@deepseek-ai/dsh-llm' {
@@ -142,7 +143,7 @@ export async function registerDeferredTools(ctx: Context, enabled: Volatile<bool
   ctx.tools.guard(exec => {
     const agent = exec.agent
     if (!enabled.get() || agent === undefined || !gated.has(agent) || !mcp(exec.name) || selected(agent).includes(exec.name)) return undefined
-    return `Load this MCP tool with tool_catalog({names:["${exec.name}"]}) before calling it. Existing scope and approval restrictions still apply.`
+    return guardDenial(`Load this MCP tool with tool_catalog({names:["${exec.name}"]}) before calling it. Existing scope and approval restrictions still apply.`)
   })
   ctx.tools.register(defineTool({ name: 'tool_catalog', description:
     'Find and load MCP tools on demand. Unloaded MCP tools are absent from your requests; calling this tool enables matching ones for the next request. '

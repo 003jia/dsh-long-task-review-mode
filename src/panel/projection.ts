@@ -10,9 +10,9 @@ const taskFields = z.object({ id: z.string(), title: z.string(), requirement: z.
 const reviewFields = z.object({
   turn: z.number().int().nonnegative(), attempt: z.number().int().nonnegative(), at: z.number().nonnegative(),
   threshold: z.number().min(0).max(100), maxRepairs: z.number().int().nonnegative(),
-  outcome: z.enum(['progress', 'passed', 'repair', 'blocked', 'error']), error: z.string().nullable(),
+  outcome: z.enum(['progress', 'passed', 'repair', 'blocked', 'error', 'borderline']), error: z.string().nullable(),
   policy: z.enum(['task-items-v1', 'task-items-v2']).optional(), stage: z.enum(['tasks', 'overall']).optional(),
-  reviewer: z.enum(['laya', 'jev', 'primary']).optional(),
+  reviewer: z.enum(['laya', 'jev', 'subagent', 'primary']).optional(),
   passedItems: z.number().int().nonnegative().optional(), totalItems: z.number().int().nonnegative().optional(),
   items: z.array(taskFields.extend({ passed: z.boolean(), reason: z.string(), reused: z.boolean(),
     score: z.object({ rate: z.number().min(0).max(1), gap: z.enum(['missing', 'partial', 'evidence', 'constraints', 'defect', 'none']).optional() }).nullable(),

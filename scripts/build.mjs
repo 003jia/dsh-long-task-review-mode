@@ -1,6 +1,6 @@
 /** Build against the shared DSH workspace; never install a second Cordis. */
 import {createRequire} from 'node:module'
-import {resolve,dirname} from 'node:path'
+import {resolve,dirname,relative,isAbsolute,sep} from 'node:path'
 import {spawnSync} from 'node:child_process'
 import {readFileSync,writeFileSync,mkdirSync,existsSync,symlinkSync,rmSync,readdirSync} from 'node:fs'
 const root=resolve(import.meta.dirname,'..'),source=process.env.DSH_SOURCE
@@ -9,7 +9,7 @@ const sourceRequire=createRequire(resolve(source,'package.json'))
 // Resolve private build dependencies from that workspace without copying shared services.
 for(const name of ['typescript','tsdown','zod','acorn','js-yaml','@types']){
  const dest=resolve(root,'node_modules',name);let from=resolve(source,'node_modules',name)
- if(!existsSync(from)){const versions={acorn:'8.18.0'},id=readdirSync(resolve(source,'node_modules/.pnpm')).find(n=>n.startsWith(name.replaceAll('/','+')+'@'+versions[name]));if(!id)throw Error('Missing workspace dependency: '+name);from=resolve(source,'node_modules/.pnpm',id,'node_modules',name)}
+ if(!existsSync(from)){const versions={acorn:'8.18.0','js-yaml':'4.3.2'},id=readdirSync(resolve(source,'node_modules/.pnpm')).find(n=>n.startsWith(name.replaceAll('/','+')+'@'+versions[name]));if(!id)throw Error('Missing workspace dependency: '+name);from=resolve(source,'node_modules/.pnpm',id,'node_modules',name)}
  if(!existsSync(dest)){rmSync(dest,{force:true});mkdirSync(dirname(dest),{recursive:true});symlinkSync(from,dest,'dir')}
 }
 const mcp=resolve(root,'node_modules/@modelcontextprotocol/client')
@@ -30,5 +30,20 @@ try{
  }
  const ts=sourceRequire('typescript'),host=resolve(root,'lib/index.js')
  writeFileSync(host,ts.transpileModule(readFileSync(host,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,experimentalDecorators:false}}).outputText)
- for(const name of ['index.js','client.js']){const path=resolve(root,'lib',name);writeFileSync(path,readFileSync(path,'utf8').replace(/^(\s*\/\/#region )[^\n]*dsh-css:[^\n]*$/gm,'$1bundled module'))}
+ // Region labels and sources in the browser map can point across volumes to the SDK.
+ function publicSource(name,base){
+  const part=relative(resolve(source),resolve(base,name))
+  return part && part!=='..' && !part.startsWith('..'+sep) && !isAbsolute(part)
+   ? 'dsh-sdk/'+part.split(sep).join('/') : name
+ }
+ for(const name of ['index.js','client.js']){
+  const path=resolve(root,'lib',name)
+  const code=readFileSync(path,'utf8').replace(/^([ \t]*\/\/#region )(.+)$/gm,
+   (_,prefix,label)=>prefix+(label.includes('dsh-css:')?'bundled module':publicSource(label,root)))
+  writeFileSync(path,code)
+ }
+ const mapPath=resolve(root,'lib/client.js.map')
+ const map=JSON.parse(readFileSync(mapPath,'utf8'))
+ map.sources=map.sources.map(name=>publicSource(name,dirname(mapPath)))
+ writeFileSync(mapPath,JSON.stringify(map))
 }finally{rmSync(generated,{force:true})}

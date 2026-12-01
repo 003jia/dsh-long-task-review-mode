@@ -5,5 +5,5 @@ export interface ModeActions {
     open(): void;
 }
 type Props = PropsRuntime<'conversation.session.header.utilities'> & PropsLocale<'longTask'> & InjectFace<ModeActions>;
-export declare function Mode({ sessionId, useProjection, act, open, t }: Props): import("react").JSX.Element | null;
+export declare function Mode({ sessionId, useProjection, useSessionStatus, act, open, t }: Props): import("react").JSX.Element | null;
 export {};

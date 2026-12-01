@@ -1,4 +1,4 @@
-/** A single native Client bundle with a per-session input control and unified settings. */
+/** A single native Client bundle with a per-session header capsule, right-sidebar cockpit and unified settings. */
 import type { Context } from '@deepseek-ai/cordis';
 import { type Key } from './locales.ts';
 declare module '@deepseek-ai/dsh-client-ui-slots' {

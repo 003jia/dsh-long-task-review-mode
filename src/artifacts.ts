@@ -3,12 +3,14 @@ import { createHash } from 'node:crypto'
 import type {Agent} from '@deepseek-ai/dsh-agent'
 import type {FileRecord} from './wire.ts'
 import type {} from '@deepseek-ai/dsh-fs'
+import {repositorySnapshot} from './repository-snapshot.ts'
 export const hash=(value:unknown):string=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
-export async function capture(agent:Agent,paths:readonly string[],signal:AbortSignal):Promise<FileRecord[]> {
+export async function capture(agent:Agent,paths:readonly string[],signal:AbortSignal,manifestVersion:1|2=1):Promise<FileRecord[]> {
  const capability=agent.ctx.get('fs'),cwd=agent.session.header.cwd
  if(!capability||!cwd)throw new Error('交付物检查缺少任务文件系统或工作目录。')
  const fs=capability
  const root=await fs.resolve(cwd,{signal}),records:FileRecord[]=[],seen=new Set<string>();let bytes=0
+ const repositoryBudget={entries:0,bytes:0}
  async function visit(path:string,depth:number):Promise<void>{
   signal.throwIfAborted()
   if(depth>32||records.length>=512)throw new Error('交付物检查不完整：超过目录深度或 512 项上限，请缩小交付路径。')
@@ -21,6 +23,12 @@ export async function capture(agent:Agent,paths:readonly string[],signal:AbortSi
   const info=await fs.stat(target,signal)
   if(info?.type==='directory'){
    const children=await fs.listDir(target,signal);const names=children.map(x=>x.name).sort()
+   if(manifestVersion===2 && names.includes('.git')){
+    const snapshot=await repositorySnapshot(fs,root,target,children,signal,repositoryBudget)
+    if((await fs.stat(target,signal))?.version!==info.version)throw new Error(`交付物在检查时变化：${path}`)
+    records.push({path,type:'directory',...snapshot})
+    return
+   }
    records.push({path,type:'directory',hash:hash(names),bytes:0})
    for(const name of names)await visit(path.replace(/\/$/,'')+'/'+name,depth+1)
   }else if(info?.type==='file'){

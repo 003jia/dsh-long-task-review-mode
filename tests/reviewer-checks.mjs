@@ -42,9 +42,12 @@ export async function checkReviewers({ctx,root,service,peer,owner,user,run,plan,
   assert.equal(service.state(local.session).acceptances.length,localHistory.length)
   checks.push('Jev uses the System One endpoint, validates a real HTTP response, and stores only a credential reference in settings and snapshots')
   await service.request({op:'resume',sessionId:legacy.id});assert.equal(service.state(legacy.session).reviewer,null);await service.request({op:'pause',sessionId:legacy.id})
+  const policy=(await service.request({op:'settings'})).settings
+  await service.request({op:'saveReviewPolicy',enabled:policy.independentReview,nonCodingMode:'independent'})
   const cloud=await owner('cloud-job');await service.request({op:'long',sessionId:cloud.id});user(cloud,0,'Explain 2 + 2')
+  await service.request({op:'saveReviewPolicy',enabled:policy.independentReview,nonCodingMode:policy.nonCodingMode})
   const doc=plan(1);doc.tasks[0].taskType='opinion';doc.tasks[0].affectedPaths=[]
-  writeFileSync(join(root,'plan.md'),'```json\n'+JSON.stringify(doc)+'\n```\n');await run({planPath:'plan.md'})
+  writeFileSync(join(root,'plan.md'),'```json\n'+JSON.stringify(doc)+'\n```\n');await run({kind:'non_coding',reason:'Explain a non-code arithmetic question',planPath:'plan.md'})
   await run({taskUpdate:{id:'T01',status:'completed',result:'2 + 2 equals 4; two objects combined with two objects gives four.',evidenceIds:[]}})
   assert.equal(service.state(cloud.session).resolvedReviewerModel,responseModel)
   assert.equal(ctx.sessionProjections.stateOf(cloud.session,'claudeCompletionReview').reviews.at(-1).reviewer,'jev')

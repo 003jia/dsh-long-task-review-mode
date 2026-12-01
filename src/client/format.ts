@@ -1,0 +1,159 @@
+/** Shared pure formatters, live clock hook and localized Markdown report builder. */
+import { useEffect, useState } from 'react'
+import type { LoopFlow } from '../panel/types.ts'
+import type { BudgetLimits, JobState } from '../wire.ts'
+
+/** Tick once per second only while a live timer is needed; zero overhead while idle. */
+export function useLiveNow(enabled: boolean): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!enabled) return
+    setNow(Date.now())
+    const timer = setInterval(() => { setNow(Date.now()) }, 1000)
+    return () => { clearInterval(timer) }
+  }, [enabled])
+  return enabled ? now : Date.now()
+}
+
+/** Effective elapsed milliseconds including the currently active run segment. */
+export function jobLiveElapsedMs(job: JobState, now: number): number {
+  const activeDelta = job.phase === 'active' && job.activeSince > 0 ? Math.max(0, now - job.activeSince) : 0
+  return Math.max(0, job.elapsedMs + activeDelta)
+}
+
+/** Effective per-job ceilings combining creation snapshot and runtime extensions. */
+export function effectiveJobLimits(job: JobState): BudgetLimits | null {
+  if (!job.budget) return null
+  const { limits, extra } = job.budget
+  return {
+    toolCalls: limits.toolCalls + (extra.toolCalls ?? 0),
+    minutes: limits.minutes + (extra.minutes ?? 0),
+    modelTokens: limits.modelTokens + (extra.modelTokens ?? 0),
+    cost: limits.cost + (extra.cost ?? 0),
+    assessments: limits.assessments + (extra.assessments ?? 0),
+    noProgress: limits.noProgress + (extra.noProgress ?? 0),
+  }
+}
+
+/** Human-readable elapsed clock (`42s`, `12:05`, `1h 24m`). */
+export function formatElapsedClock(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000))
+  if (totalSeconds < 60) return `${totalSeconds}s`
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  if (minutes < 60) return `${minutes}:${String(seconds).padStart(2, '0')}`
+  const hours = Math.floor(minutes / 60)
+  const remMinutes = minutes % 60
+  return `${hours}h ${String(remMinutes).padStart(2, '0')}m`
+}
+
+/** Format one step's duration, supporting live running steps and multi-minute turns. */
+export function formatStepDuration(start: number, end: number | null, now: number, secondsUnit: string): string {
+  const delta = Math.max(0, (end ?? now) - start)
+  if (delta < 60_000) return `${(delta / 1000).toFixed(1)} ${secondsUnit}`
+  return formatElapsedClock(delta)
+}
+
+/** Compact token counter (`840`, `12.4k`, `1.25M`). */
+export function formatCompactCount(count: number): string {
+  if (count < 1000) return String(count)
+  if (count < 1_000_000) return `${(count / 1000).toFixed(count < 10_000 ? 1 : 0)}k`
+  return `${(count / 1_000_000).toFixed(2)}M`
+}
+
+/** Format the frozen route and reviewer identity, including the resolved or configured model name. */
+export function formatReviewerSummary(
+  job: JobState,
+  copy: { routing: string; nonCoding: string; selfReview: string; subagentReviewer: string },
+): string {
+  if (job.route === 'pending') return copy.routing
+  if (job.route === 'non_coding') {
+    if (job.nonCodingMode === 'direct') return copy.nonCoding
+    if (job.nonCodingMode === 'selfCheck') return copy.selfReview
+  } else if (!job.reviewEnabled) {
+    return copy.selfReview
+  }
+  const backend = job.reviewer?.backend ?? 'laya'
+  if (backend === 'jev') {
+    const model = job.resolvedReviewerModel || job.reviewer?.model || ''
+    return model ? `JEV · ${model}` : 'JEV'
+  }
+  if (backend === 'subagent') {
+    const subModel = job.reviewer?.subagentModel?.trim() || job.reviewer?.subagentProvider?.trim() || ''
+    return subModel ? `${copy.subagentReviewer} · ${subModel}` : copy.subagentReviewer
+  }
+  return job.resolvedReviewerModel ? `Laya · ${job.resolvedReviewerModel}` : 'Laya'
+}
+
+export interface ReportLabels {
+  heading: string
+  jobId: string
+  status: string
+  routeAndReviewer: string
+  threshold: string
+  elapsed: string
+  toolCalls: string
+  tokens: string
+  assessments: string
+  acceptedHeading: string
+  none: string
+  changesHeading: string
+  reasonHeading: string
+  pathsLabel: string
+}
+
+/** Build a localized Markdown acceptance report for the current job. */
+export function buildAcceptanceReport(
+  job: JobState,
+  phaseText: string,
+  reviewerText: string,
+  now: number,
+  labels: ReportLabels,
+  flow?: LoopFlow,
+): string {
+  const limits = effectiveJobLimits(job)
+  const elapsed = formatElapsedClock(jobLiveElapsedMs(job, now))
+  const totalTokens = job.inputTokens + job.outputTokens
+  const lines = [
+    `# ${labels.heading}`,
+    '',
+    `- ${labels.jobId}: \`${job.jobId ?? '—'}\``,
+    `- ${labels.status}: ${phaseText}`,
+    `- ${labels.routeAndReviewer}: ${reviewerText}`,
+    `- ${labels.threshold}: ${job.threshold}%`,
+    `- ${labels.elapsed}: ${elapsed}${limits ? ` / ${limits.minutes}m` : ''}`,
+    `- ${labels.toolCalls}: ${job.toolCalls}${limits ? ` / ${limits.toolCalls}` : ''}`,
+    `- ${labels.tokens}: ${totalTokens.toLocaleString('en-US')}${limits ? ` / ${limits.modelTokens.toLocaleString('en-US')}` : ''}`,
+    `- ${labels.assessments}: ${job.assessments}${limits ? ` / ${limits.assessments}` : ''}`,
+  ]
+  if (job.reason) lines.push(`- ${labels.reasonHeading}: ${job.reason}`)
+  lines.push('', `## ${labels.acceptedHeading} (${job.acceptances.length})`, '')
+  if (job.acceptances.length === 0) {
+    lines.push(`- ${labels.none}`)
+  } else {
+    const titles = new Map((flow?.tasks ?? []).map(task => [task.id, task.title]))
+    for (const item of job.acceptances) {
+      const title = titles.get(item.taskId)
+      const pathText = item.paths.length > 0 ? ` (${labels.pathsLabel}: ${item.paths.join(', ')})` : ''
+      lines.push(`- **${item.taskId}**${title ? ` · ${title}` : ''}: ${(item.score * 100).toFixed(1)}%${pathText}`)
+    }
+  }
+  if (job.changes.length > 0) {
+    lines.push('', `## ${labels.changesHeading}`, '')
+    for (const change of job.changes) {
+      lines.push(`- **${change.taskId}**: ${change.paths.join(', ')} — ${change.reason}`)
+    }
+  }
+  return lines.join('\n') + '\n'
+}
+
+/** Trigger a browser download for a generated UTF-8 Markdown file. */
+export function downloadMarkdown(filename: string, content: string): void {
+  const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(url)
+}

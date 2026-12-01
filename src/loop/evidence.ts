@@ -1,6 +1,6 @@
 /** Host-collected deliverable evidence: bounded git diff plus text excerpts, never model-selected. */
 import {execFile} from 'node:child_process'
-import {readFile,stat} from 'node:fs/promises'
+import {readFile,realpath,stat} from 'node:fs/promises'
 import {resolve,sep} from 'node:path'
 
 const DIFF_CHARS=4000,MAX_FILE_BYTES=262144,MAX_EXCERPT_LINES=80,TOTAL_CHARS=8000
@@ -22,6 +22,7 @@ export async function codeEvidence(cwd:string,paths:readonly string[],signal:Abo
  signal.throwIfAborted()
  if(!cwd||paths.length===0)return ''
  const root=resolve(cwd),parts:string[]=[]
+ const realRoot=await realpath(root).catch(()=>root)
  const diff=await git(cwd,['diff','--no-color','--',...paths])
  if(diff!==null&&diff.trim()!=='')parts.push('[git diff --no-color]\n'+diff.slice(0,DIFF_CHARS)+(diff.length>DIFF_CHARS?'\n[diff truncated]':''))
  let budget=TOTAL_CHARS-parts.join('\n').length-16
@@ -31,9 +32,11 @@ export async function codeEvidence(cwd:string,paths:readonly string[],signal:Abo
   const abs=resolve(root,path)
   if(abs!==root&&!abs.startsWith(root+sep))continue
   try{
-   const info=await stat(abs)
+   const target=await realpath(abs)
+   if(target!==realRoot&&!target.startsWith(realRoot+sep))continue
+   const info=await stat(target)
    if(!info.isFile()||info.size>MAX_FILE_BYTES)continue
-   const text=await readFile(abs,'utf8')
+   const text=await readFile(target,'utf8')
    if(text.includes('\0'))continue
    const block=`[file ${path}]\n${text.split('\n').slice(0,MAX_EXCERPT_LINES).join('\n')}`
    if(block.length>budget)break

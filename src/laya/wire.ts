@@ -8,12 +8,14 @@ import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types'
 export const PACKAGE = '@deepseek-ai/dsh-client-ui-laya'
 const requestId = z.uuid().transform(value => value as LayaRequestId)
 /** Validates settings received from a file or Remote caller. */
-export const settingsSchema: z.ZodType<LayaSettings> = z.object({
+const settingsFields = z.object({
   enabled: z.boolean(), launcher: z.string().trim().min(1).max(4096),
   device: z.enum(['auto', 'cpu', 'mps', 'cuda']),
-  models: z.array(z.string().trim().min(1).max(80).regex(/^[a-zA-Z0-9_-]+$/)).min(1).max(8),
+  models: z.array(z.string().trim().min(1).max(80).regex(/^[a-zA-Z0-9_-]+$/)).min(1).max(8)
+    .refine(models => new Set(models).size === models.length, 'Checkpoint names must be unique.'),
   preload: z.boolean(), offline: z.boolean(), timeoutMs: z.number().int().min(1000).max(3600000),
-}).strict().refine(value => new Set(value.models).size === value.models.length, 'Checkpoint names must be unique.')
+}).strict()
+export const settingsSchema: z.ZodType<LayaSettings> = settingsFields
 /** Candidate budgets follow Laya's recommendation to shortlist larger choice sets. */
 export const requestSchema: z.ZodType<LayaRequest> = z.object({
   id: requestId, mode: z.enum(['classify', 'task-route', 'model-route']),
@@ -39,8 +41,8 @@ export const completionReviewSchema: z.ZodType<LayaCompletionReview> = z.object(
   at: z.number().nonnegative(),
   outputSeq: z.number().int().nonnegative().transform(value => value as SessionSeq).nullable(),
   threshold: z.number().min(0).max(100), maxRepairs: z.number().int().nonnegative(),
-  reviewer:z.enum(['laya','jev','primary']).optional(),
-  outcome: z.enum(['progress', 'passed', 'repair', 'blocked', 'error']), error: z.string().nullable(), requirement: z.string(), output: z.string(), evidence: z.array(z.string()),
+  reviewer:z.enum(['laya','jev','subagent','primary']).optional(),
+  outcome: z.enum(['progress', 'passed', 'repair', 'blocked', 'error', 'borderline']), error: z.string().nullable(), requirement: z.string(), output: z.string(), evidence: z.array(z.string()),
   score: completionScoreSchema.nullable(),
   policy: z.enum(['task-items-v1','task-items-v2']).optional(), stage: z.enum(['tasks', 'overall']).optional(),
   passedItems: z.number().int().nonnegative().optional(), totalItems: z.number().int().nonnegative().optional(),
@@ -73,7 +75,7 @@ function descriptor(method: string, result: z.ZodType, input?: z.ZodType): Invoc
 /** Explicit descriptors avoid a dependency on another plugin's generated Remote assembly. */
 export const remoteContribution: TypertRemoteContribution = {
   package: PACKAGE,
-  descriptors: [descriptor('status', viewSchema), descriptor('save', viewSchema, settingsSchema),
+  descriptors: [descriptor('status', viewSchema), descriptor('save', viewSchema, settingsFields.partial()),
     descriptor('reconnect', viewSchema), descriptor('refresh', viewSchema), descriptor('run', resultSchema, requestSchema),
     descriptor('cancel', z.object({ cancelled: z.boolean() }), z.object({ id: requestId }).strict())],
 }

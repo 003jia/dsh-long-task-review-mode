@@ -1,4 +1,5 @@
-/** Original Claude Loop presets stage drafts; Save commits them. */
+import type { LoopSettings } from '../wire.ts';
+/** Only the fields listed in a preset change when it is selected. */
 export declare const presets: readonly [{
     readonly name: "presetBalanced";
     readonly hint: "presetBalancedHint";
@@ -52,3 +53,6 @@ export declare const presets: readonly [{
         readonly planAgentModel: null;
     };
 }];
+export type LoopPreset = (typeof presets)[number];
+/** Match the effective configuration, including settings saved by older versions. */
+export declare function currentPreset(saved: LoopSettings): LoopPreset | undefined;

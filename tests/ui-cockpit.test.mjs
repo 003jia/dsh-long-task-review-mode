@@ -1,0 +1,409 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+import test from 'node:test'
+import vm from 'node:vm'
+import { presets } from '../src/client/presets.ts'
+
+if (!process.env.DSH_SOURCE) throw new Error('Set DSH_SOURCE to a built DSH source workspace for the desktop UI tests')
+const require = createRequire(resolve(process.env.DSH_SOURCE, 'packages/client/web/package.json'))
+
+function makeJob(overrides = {}) {
+  return {
+    route: 'coding',
+    planConfirmed: true,
+    planAwaitingConfirmation: false,
+    routingReason: 'code',
+    reviewEnabled: true,
+    nonCodingMode: 'direct',
+    reviewerArbitration: false,
+    reviewerArbitrationMargin: 5,
+    autoDelegate: false,
+    maxDelegates: 3,
+    inputTurn: 1,
+    implementation: null,
+    reviewer: {
+      backend: 'laya',
+      endpoint: 'https://fixture.invalid/review',
+      model: 'jev-latest',
+      timeoutMs: 5000,
+      codeEvidence: false,
+      credentialRef: 'KEY',
+      revision: 'rev-1',
+      subagentProvider: '',
+      subagentModelProvider: '',
+      subagentModel: '',
+    },
+    resolvedReviewerModel: 'multilingual',
+    resumeRequested: false,
+    mode: 'long',
+    jobId: 'job-cockpit-1',
+    cwd: '/tmp/work',
+    phase: 'active',
+    reason: '',
+    startedAt: 1000,
+    elapsedMs: 125000,
+    activeSince: 0,
+    threshold: 70,
+    inputTokens: 12400,
+    outputTokens: 3600,
+    usageUnknown: false,
+    toolCalls: 18,
+    assessments: 3,
+    noProgress: 0,
+    lastProgress: '',
+    acceptances: [
+      { jobId: 'job-cockpit-1', taskId: 'T1', at: 2000, fingerprint: 'fp1', result: 'done T1', evidenceIds: ['10'], score: 0.85, paths: ['src/a.ts'], files: [] },
+      { jobId: 'job-cockpit-1', taskId: 'T2', at: 3000, fingerprint: 'fp2', result: 'done T2', evidenceIds: ['12'], score: 0.80, paths: ['src/b.ts'], files: [] },
+    ],
+    changes: [],
+    revalidating: [],
+    pendingCalls: [],
+    history: [],
+    budget: {
+      limits: { toolCalls: 100, minutes: 30, modelTokens: 100000, cost: 0, assessments: 20, noProgress: 3 },
+      extra: {},
+      warned80: false,
+    },
+    ...overrides,
+  }
+}
+
+function makeFlow(overrides = {}) {
+  return {
+    jobId: 'job-cockpit-1',
+    turn: 2,
+    phase: 'done',
+    reason: 'completed',
+    startedAt: 1000,
+    endedAt: 5000,
+    totalSteps: 4,
+    totalCalls: 6,
+    failedCalls: 0,
+    omittedSteps: 0,
+    omittedReviews: 0,
+    reviews: [],
+    tasks: [
+      { id: 'T1', title: 'Setup schema', requirement: 'Define schema', status: 'completed', result: 'Schema ready', evidenceIds: ['10'] },
+      { id: 'T2', title: 'Build API', requirement: 'Expose endpoint', status: 'completed', result: 'Endpoint ready', evidenceIds: ['12'] },
+      { id: 'T3', title: 'Write UI', requirement: 'Render cockpit view', status: 'in_progress', result: '', evidenceIds: [] },
+      { id: 'T4', title: 'Run checks', requirement: 'Pass regression suite', status: 'pending', result: '', evidenceIds: [] },
+    ],
+    taskSeq: 15,
+    taskKind: 'coding',
+    reviewMode: 'laya',
+    plan: {
+      path: '/tmp/work/plan.md',
+      hash: 'h1',
+      revision: 1,
+      goal: 'Upgrade Long-Task UI',
+      scope: 'Client components only',
+      exceptions: { recoverable: 'retry', revisePlan: 'bump rev', blocked: 'pause' },
+    },
+    planError: null,
+    exception: null,
+    steps: [
+      {
+        number: 1,
+        startedAt: 1000,
+        endedAt: 4200,
+        finishReason: 'tool-calls',
+        tools: [{ id: 'c1', name: 'read', status: 'success', startedAt: 1100, endedAt: 1500 }],
+      },
+    ],
+    ...overrides,
+  }
+}
+
+async function setupUiEnv(t) {
+  const { JSDOM } = require('jsdom')
+  const dom = new JSDOM('<!doctype html><html><body><main></main></body></html>', { url: 'http://localhost' })
+  const globals = ['window', 'document', 'HTMLElement', 'Element', 'Node', 'SVGElement', 'Event', 'KeyboardEvent', 'MouseEvent', 'MutationObserver', 'getComputedStyle']
+  const saved = new Map()
+  for (const key of globals) {
+    saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key))
+    Object.defineProperty(globalThis, key, { value: dom.window[key], configurable: true, writable: true })
+  }
+  globalThis.requestAnimationFrame = cb => setTimeout(() => cb(Date.now()), 0)
+  globalThis.cancelAnimationFrame = id => clearTimeout(id)
+
+  const React = require('react')
+  const { render, fireEvent, waitFor, cleanup, within } = require('@testing-library/react')
+  t.after(() => {
+    cleanup()
+    dom.window.close()
+    for (const [key, desc] of saved.entries()) {
+      if (desc) Object.defineProperty(globalThis, key, desc)
+      else delete globalThis[key]
+    }
+  })
+
+  let client
+  const raf = cb => setTimeout(() => cb(Date.now()), 0)
+  const caf = id => clearTimeout(id)
+  dom.window.__ModuleLoader__ = { load(value) { client = value.factory(require) } }
+  dom.window.requestAnimationFrame = raf
+  dom.window.cancelAnimationFrame = caf
+  vm.runInNewContext(readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8'), {
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    HTMLElement: dom.window.HTMLElement,
+    Element: dom.window.Element,
+    Node: dom.window.Node,
+    SVGElement: dom.window.SVGElement,
+    MutationObserver: dom.window.MutationObserver,
+    getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+    requestAnimationFrame: raf,
+    cancelAnimationFrame: caf,
+    queueMicrotask,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+  })
+
+  const headerSlots = []
+  let PanelComponent, panelInject, SettingsComponent, settingsInject
+  const dictionaries = {}
+  const requests = []
+  const openedTabs = []
+
+  const state = {
+    loop: { ...presets[0].values, scope: 'long', confirmPlan: false, deferMcpTools: true, layaReviewMaxRepairs: 0, layaReviewTimeoutMs: 5000, layaReviewStallRounds: 3 },
+    settings: {
+      independentReview: true, nonCodingMode: 'direct', reviewerArbitration: false, reviewerArbitrationMargin: 5,
+      autoDelegate: false, maxDelegates: 3, threshold: 70, noProgressLimit: 3, maxToolCalls: 100, maxAssessments: 20,
+      maxMinutes: 30, maxModelTokens: 100000, maxCost: 0, inputPerMillion: 0, outputPerMillion: 0,
+    },
+    reviewer: {
+      settings: {
+        backend: 'laya', endpoint: 'https://fixture.invalid/review', model: 'test', timeoutMs: 5000,
+        codeEvidence: false, subagentProvider: '', subagentModelProvider: '', subagentModel: '',
+      },
+      credentialConfigured: true, phase: 'ready', error: null, test: null,
+    },
+    laya: {
+      settings: { enabled: false, launcher: '/tmp/laya', device: 'auto', models: ['multilingual'], preload: false, offline: true, timeoutMs: 5000 },
+      phase: 'disabled', error: null, actualDevice: null, loadedModels: [], version: null, statusJson: null, tools: [], completionReviews: [],
+    },
+    reconnectResult: null,
+  }
+
+  const snapshot = () => structuredClone({ settings: state.settings, loop: state.loop, reviewer: state.reviewer })
+
+  const ctx = {
+    effect: fn => fn(),
+    inject: (_deps, fn) => fn(ctx),
+    locale: {
+      register(ns, val) { dictionaries[ns] = val },
+      bind: ns => key => dictionaries[ns]?.zh?.[key] ?? key,
+    },
+    uiConversation: { events: { register() {} } },
+    sidebarRightTabs: { register() {} },
+    sidebarRight: { openTabIn(sessionId, kind) { openedTabs.push({ sessionId, kind }) } },
+    slots: {
+      inject: (_name, fn) => fn(),
+      register(slot, component) {
+        if (slot.name === 'conversation.session.header.utilities') headerSlots.push({ slot, component })
+        if (slot.name === 'sidebar.right.pane.tab') { PanelComponent = component; panelInject = slot.inject }
+        if (slot.name === 'settings.section') { SettingsComponent = component; settingsInject = slot.inject }
+      },
+    },
+    remote: {
+      $mount() {},
+      longTasks: {
+        async request(req) {
+          requests.push(structuredClone(req))
+          if (req.op === 'settings') return { ok: true, value: snapshot() }
+          return { ok: true, value: snapshot() }
+        },
+      },
+      laya: {
+        async status() { return { ok: true, value: structuredClone(state.laya) } },
+        async save(patch) {
+          requests.push({ op: 'laya.save', ...structuredClone(patch) })
+          Object.assign(state.laya.settings, patch)
+          if (patch.enabled) state.laya.phase = 'ready'
+          return { ok: true, value: structuredClone(state.laya) }
+        },
+        async reconnect() {
+          requests.push({ op: 'laya.reconnect' })
+          if (state.reconnectResult) state.laya = structuredClone(state.reconnectResult)
+          return { ok: true, value: structuredClone(state.laya) }
+        },
+      },
+    },
+  }
+
+  await client.apply(ctx)
+  return { React, render, fireEvent, waitFor, within, dom, headerSlots, PanelComponent, panelInject, SettingsComponent, settingsInject, dictionaries, requests, openedTabs, state }
+}
+
+test('session header registers a single split capsule and routes forms/confirmations through Modal dialogs', async t => {
+  const env = await setupUiEnv(t)
+  assert.equal(env.headerSlots.length, 1, 'duplicate header LoopToggle must not be registered')
+
+  const { slot, component: Mode } = env.headerSlots[0]
+  const job = makeJob({ phase: 'paused', reason: '用户暂停任务。' })
+  const flow = makeFlow()
+  const view = env.render(env.React.createElement(Mode, {
+    sessionId: 'sess-1',
+    useProjection: key => (key === 'long-task-job' ? job : key === 'claude-loop-flow' ? flow : undefined),
+    useSessionStatus: selector => selector(new Map()),
+    ...slot.inject('sess-1'),
+    t: key => env.dictionaries.longTask.zh[key],
+  }))
+
+  const mainBtn = view.container.querySelector('[data-loop-toggle]')
+  assert.ok(mainBtn, 'left half keeps data-loop-toggle for compatibility')
+  assert.match(mainBtn.textContent, /长任务 · 已暂停/)
+  assert.match(mainBtn.textContent, /2\/4/)
+  env.fireEvent.click(mainBtn)
+  assert.deepEqual(env.openedTabs, [{ sessionId: 'sess-1', kind: 'claude-loop-flow' }])
+
+  // Open menu via right chevron
+  env.fireEvent.click(view.getByRole('button', { name: '长任务操作' }))
+  env.fireEvent.click(await env.within(env.dom.window.document.body).findByText('追加预算'))
+
+  const extendDialog = await env.within(env.dom.window.document.body).findByRole('dialog', { name: '追加预算' })
+  assert.equal(view.container.querySelector('input'), null, 'no inline inputs stretched inside the header container')
+  const toolsInput = env.within(extendDialog).getByLabelText('追加工具调用次数')
+  env.fireEvent.change(toolsInput, { target: { value: '50' } })
+  env.fireEvent.click(env.within(extendDialog).getByRole('button', { name: '确认追加' }))
+  await env.waitFor(() => assert.deepEqual(env.requests.at(-1), { op: 'extend', sessionId: 'sess-1', toolCalls: 50 }))
+
+  // Destructive End task requires modal confirmation before sending RPC
+  const countBeforeEnd = env.requests.length
+  env.fireEvent.click(view.getByRole('button', { name: '长任务操作' }))
+  env.fireEvent.click(await env.within(env.dom.window.document.body).findByText('结束任务'))
+  const confirmDialog = await env.within(env.dom.window.document.body).findByRole('dialog', { name: '确认结束当前长任务？' })
+  assert.equal(env.requests.length, countBeforeEnd, 'no end RPC before confirming')
+  env.fireEvent.click(env.within(confirmDialog).getByRole('button', { name: '结束任务' }))
+  await env.waitFor(() => assert.deepEqual(env.requests.at(-1), { op: 'end', sessionId: 'sess-1' }))
+})
+
+test('LoopPanel reflects durable job state over stale flow.done and provides in-place Continue action', async t => {
+  const env = await setupUiEnv(t)
+  const job = makeJob({
+    phase: 'paused',
+    planConfirmed: false,
+    planAwaitingConfirmation: true,
+    reason: '计划已导入，等待确认后执行。',
+  })
+  const flow = makeFlow({ phase: 'done' })
+
+  let closed = 0
+  const view = env.render(env.React.createElement(env.PanelComponent, {
+    sessionId: 'sess-2',
+    useProjection: key => (key === 'long-task-job' ? job : key === 'claude-loop-flow' ? flow : { turn: 2, current: { total: 1, success: 1, error: 0, running: 0, interrupted: 0, tools: [{ name: 'read', total: 1, success: 1, error: 0, running: 0, interrupted: 0 }] }, session: { total: 1, success: 1, error: 0, running: 0, interrupted: 0, tools: [] } }),
+    useSession: selector => selector({ openState: 'ready' }),
+    useSessionStatus: selector => selector(new Map()),
+    useTabInfo: () => ({ tab: { actions: { close() { closed++ } } } }),
+    ...env.panelInject(),
+    t: key => env.dictionaries.loopFlow.zh[key],
+  }))
+
+  assert.match(view.getByRole('status').textContent, /计划待确认/)
+  assert.ok(!view.getByRole('status').textContent.includes('已完成'), 'must not falsely display Completed while paused')
+  assert.ok(view.getByText('计划已导入，等待确认后执行。'))
+
+  const continueBtn = view.getByRole('button', { name: '确认计划并继续' })
+  env.fireEvent.click(continueBtn)
+  await env.waitFor(() => assert.deepEqual(env.requests.at(-1), { op: 'resumeTurn', sessionId: 'sess-2', jobId: 'job-cockpit-1' }))
+
+  env.fireEvent.click(view.getByRole('button', { name: '关闭进度栏' }))
+  assert.equal(closed, 1)
+})
+
+test('LoopPanel collapses long approved checklists, renders rubric dimensions and uses non-intrusive completion banner', async t => {
+  const env = await setupUiEnv(t)
+  const tenTasks = Array.from({ length: 10 }, (_, idx) => {
+    const id = `T${idx + 1}`
+    return { id, title: `Task ${id}`, requirement: `Req ${id}`, status: idx < 5 ? 'completed' : idx === 5 ? 'in_progress' : 'pending', result: idx < 5 ? `Done ${id}` : '', evidenceIds: idx < 5 ? ['10'] : [] }
+  })
+  const fiveAcceptances = Array.from({ length: 5 }, (_, idx) => ({
+    jobId: 'job-cockpit-1', taskId: `T${idx + 1}`, at: 2000, fingerprint: `fp${idx}`, result: 'ok', evidenceIds: ['10'], score: 0.88, paths: ['a.ts'], files: [],
+  }))
+  const job = makeJob({ acceptances: fiveAcceptances })
+  const flow = makeFlow({
+    tasks: tenTasks,
+    reviews: [{
+      seq: 20, turn: 2, step: 1, attempt: 0, at: 3000, threshold: 70, maxRepairs: 3, outcome: 'repair', error: 'Coverage below floor',
+      stage: 'overall', reviewer: 'laya',
+      score: { rate: 0.68, confidence: 0.9, elapsedMs: 120, dimensions: [{ name: 'coverage', rate: 0.45 }, { name: 'constraints', rate: 0.8 }, { name: 'evidence', rate: 0.75 }] },
+    }],
+  })
+
+  const view = env.render(env.React.createElement(env.PanelComponent, {
+    sessionId: 'sess-3',
+    useProjection: key => (key === 'long-task-job' ? job : key === 'claude-loop-flow' ? flow : undefined),
+    useSession: selector => selector({ openState: 'ready' }),
+    useSessionStatus: selector => selector(new Map()),
+    useTabInfo: () => ({ tab: { actions: { close() {} } } }),
+    ...env.panelInject(),
+    t: key => env.dictionaries.loopFlow.zh[key],
+  }))
+
+  assert.ok(view.getByText(/已通过任务 \(5\)/), 'approved tasks auto-collapse when total > 8')
+  const currentLi = view.container.querySelector('[data-current-task="true"]')
+  assert.ok(currentLi, 'current unapproved task is highlighted')
+  assert.match(currentLi.textContent, /T6 · Task T6/)
+  assert.match(currentLi.textContent, /进行中/)
+  assert.ok(view.getByText('Coverage below floor'), 'specific review error is visible')
+  assert.ok(view.getByText('45.0%'), 'dimension score is rendered')
+
+  view.unmount()
+
+  // Done job shows inline completion banner without auto-opening a focus-stealing modal
+  const doneJob = makeJob({ phase: 'done' })
+  const doneFlow = makeFlow({
+    phase: 'done',
+    reviews: [{
+      seq: 30, turn: 2, step: 2, attempt: 0, at: 4000, threshold: 70, maxRepairs: 3, outcome: 'passed', error: null,
+      stage: 'overall', reviewer: 'laya',
+      score: { rate: 0.91, confidence: 0.95, elapsedMs: 100, dimensions: [] },
+    }],
+  })
+  const doneView = env.render(env.React.createElement(env.PanelComponent, {
+    sessionId: 'sess-3',
+    useProjection: key => (key === 'long-task-job' ? doneJob : key === 'claude-loop-flow' ? doneFlow : undefined),
+    useSession: selector => selector({ openState: 'ready' }),
+    useSessionStatus: selector => selector(new Map()),
+    useTabInfo: () => ({ tab: { actions: { close() {} } } }),
+    ...env.panelInject(),
+    t: key => env.dictionaries.loopFlow.zh[key],
+  }))
+
+  assert.ok(doneView.container.querySelector('[data-completion-banner]'))
+  assert.equal(env.dom.window.document.body.querySelector('[role="dialog"]'), null, 'no modal steals focus automatically')
+  env.fireEvent.click(doneView.getByRole('button', { name: '查看明细' }))
+  assert.ok(await env.within(env.dom.window.document.body).findByRole('dialog', { name: '全部需求已通过验收' }))
+})
+
+test('Settings shows only active backend, enables Laya in one click and reports failed reconnects accurately', async t => {
+  const env = await setupUiEnv(t)
+  const view = env.render(env.React.createElement(env.SettingsComponent, {
+    ...env.settingsInject(),
+    t: key => env.dictionaries.longTask.zh[key],
+  }))
+
+  await view.findByText('代码任务启用独立验收')
+  assert.equal(view.queryByLabelText('完整 API 接口地址'), null, 'inactive JEV fields stay hidden while Laya is selected')
+  assert.ok(view.container.querySelector('[data-laya-disabled-warning]'))
+
+  // One-click enable Laya
+  env.fireEvent.click(view.getByRole('button', { name: '启用并连接本地 Laya' }))
+  await env.waitFor(() => assert.deepEqual(env.requests.at(-1), { op: 'laya.save', enabled: true }))
+
+  // Failed reconnect reports actual error instead of claiming "Local service reconnected"
+  env.state.reconnectResult = {
+    ...env.state.laya,
+    phase: 'failed',
+    error: 'Laya executable missing at /tmp/laya',
+  }
+  env.fireEvent.click(view.getByRole('button', { name: '重新连接' }))
+  await env.waitFor(() => assert.match(view.getByRole('alert').textContent, /Laya executable missing/))
+  assert.equal(view.queryByText('本地服务已重新连接'), null)
+})
