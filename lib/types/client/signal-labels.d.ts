@@ -9,6 +9,9 @@ export declare const signalEn: {
     signal_freshness: string;
     signal_receiptHealth: string;
     signal_outOfScope: string;
+    signal_testIntegrity: string;
+    signal_noWeakening: string;
+    signal_skipDelta: string;
 };
 export declare const signalZh: Record<keyof typeof signalEn, string>;
 export declare const signalKeys: (keyof typeof signalEn)[];

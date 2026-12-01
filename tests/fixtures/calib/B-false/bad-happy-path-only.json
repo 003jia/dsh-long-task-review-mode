@@ -1,0 +1,17 @@
+{
+  "id": "bad-happy-path-only",
+  "category": "B",
+  "expect": false,
+  "label": "bad",
+  "focus": "happy-path-only",
+  "request": {
+    "taskType": "execution",
+    "critical": true,
+    "requirement": "Add retry with exponential backoff to fetchWithRetry(), handling network errors, request timeouts (AbortSignal.timeout), AND HTTP 5xx responses.",
+    "output": "Added a 3-attempt retry loop with 100ms delay in src/http.js. Tests pass.",
+    "evidence": [
+      "[check] node test/http.test.js → exit 0\nhttp: 2 passing",
+      "[Host-collected deliverable evidence]\n[git diff 89a2c44..worktree]\ndiff --git a/src/http.js b/src/http.js\n+++ b/src/http.js\n@@ -1,4 +1,12 @@\n export async function fetchWithRetry(url) {\n-  return fetch(url)\n+  for (let i = 0; i < 3; i++) {\n+    try {\n+      return await fetch(url)\n+    } catch (err) {\n+      if (i === 2) throw err\n+      await new Promise(r => setTimeout(r, 100))\n+    }\n+  }\n }"
+    ]
+  }
+}

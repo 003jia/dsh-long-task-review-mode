@@ -83,6 +83,10 @@ export interface ClaudeLoopAlignmentConfig {
     disciplineSessionStop: Volatile<number>;
     /** Allowed budget-denied steps before directly terminating the current turn; 0 disables termination. */
     disciplineStopAfter: Volatile<number>;
+    /** Enable short-lived execution sticky notes (`sticky_note`) in Long Task runs and `#即时贴` turns. */
+    disciplineStickyEnabled: Volatile<boolean>;
+    /** Sticky note TTL in minutes before auto-expiration. */
+    disciplineStickyTtlMinutes: Volatile<number>;
     /** Enable Laya completion assessment for primary tasks. */
     layaReviewEnabled: Volatile<boolean>;
     /** Legacy setting retained for profile compatibility; non-coding tasks always skip supervision. */
@@ -140,6 +144,8 @@ export interface ClaudeLoopAlignmentInput {
     disciplineReviewAt?: number;
     disciplineSessionStop?: number;
     disciplineStopAfter?: number;
+    disciplineStickyEnabled?: boolean;
+    disciplineStickyTtlMinutes?: number;
     layaReviewEnabled?: boolean;
     layaReviewCodeOnly?: boolean;
     confirmPlan?: boolean;

@@ -1,6 +1,6 @@
 /** Pure task-list derivations shared by the review handler and unit tests. */
 import {createHash} from 'node:crypto'
-import type {LayaCompletionScore, LayaTaskAssessment, LayaTaskItem} from '../laya/types.ts'
+import type {FailedDimension, LayaCompletionScore, LayaTaskAssessment, LayaTaskItem} from '../laya/types.ts'
 import type {ReviewState} from './completion-review.ts'
 import {gateFailures} from '../reviewer-signals.ts'
 
@@ -11,11 +11,34 @@ export function digest(value: unknown): string { return createHash('sha256').upd
 export function fingerprint(task: LayaTaskItem, receipts: Record<string, string>): string {
   return digest({ task: { id: task.id, title: task.title, requirement: task.requirement, status: task.status,
     result: task.result, evidenceIds: task.evidenceIds, dependsOn: task.dependsOn ?? [], affectedPaths: task.affectedPaths ?? [],
-    critical: task.critical ?? false,...task.taskType==='opinion'?{taskType:'opinion'}:{} }, receipts: task.evidenceIds.map(id => [id, receipts[id] ?? null]) })
+    critical: task.critical ?? false,...task.taskType==='opinion'?{taskType:'opinion'}:{},
+    ...(task.testEdits?.length ? { testEdits: task.testEdits } : {}) }, receipts: task.evidenceIds.map(id => [id, receipts[id] ?? null]) })
 }
 
 /** Minimum rate for each auxiliary rubric dimension; completion alone cannot pass a weak delivery. */
 export const DIMENSION_FLOOR = 0.5
+
+/** Extract rubric dimensions below the configured floor, sorted worst-first. */
+export function failedDimensions(score: LayaCompletionScore | null, floor = DIMENSION_FLOOR): FailedDimension[] {
+  if (!score) return []
+  return (score.dimensions ?? [])
+    .filter(dimension => dimension.rate < floor)
+    .sort((a, b) => a.rate - b.rate)
+    .map(dimension => ({ dim: dimension.name, score: dimension.rate, floor }))
+}
+
+/** Format actionable dimension-level repair guidance naming the weakest dimension and exact shortfall. */
+export function formatFailedDimensionsHint(dims: readonly FailedDimension[]): string {
+  if (dims.length === 0) return ''
+  const worst = dims[0]!
+  const details = dims.map(d => {
+    const got = (d.score * 100).toFixed(1)
+    const need = (d.floor * 100).toFixed(0)
+    const gap = ((d.floor - d.score) * 100).toFixed(1)
+    return `${d.dim} (${got}% < ${need}%, short by ${gap} pts)`
+  }).join(', ')
+  return `Weak rubric dimension(s): ${details}. Focus repair on "${worst.dim}" and resubmit.`
+}
 
 /**
  * Apply the acceptance policy to one score. Legacy cached scores predate dimension recording

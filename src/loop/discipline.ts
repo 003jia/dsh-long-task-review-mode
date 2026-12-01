@@ -154,7 +154,7 @@ function extractPreview(value: unknown, field: string): string | undefined {
   return text ? text.slice(0, MAX_PREVIEW_CHARS) : undefined
 }
 
-const SKILL_MARKDOWN = `# 工具与上下文额度纪律（Claude Loop · 1.11.0）
+const SKILL_MARKDOWN = `# 工具与上下文额度纪律（Claude Loop · 1.12.0）
 
 由 \`@deepseek-ai/dsh-long-task\` 的 **Claude Loop** 模块统一提供，可在 **设置 → 长任务模式 → Claude Loop** 中实时切换档位与各项阈值：
 
@@ -163,8 +163,9 @@ const SKILL_MARKDOWN = `# 工具与上下文额度纪律（Claude Loop · 1.11.0
   - \`仅观测 (observe)\`：仅统计本轮耗时、首步延迟、调用次数、往返轮数与上下文消耗，不注入约束或拦截工具。
   - \`软引导 (advisory)\`：注入精简组批规则、同轮只读复用、高上下文预警与轮次自检提示，不硬拦截调用。
   - \`硬护栏 (guard，默认)\`：启用单轮工具调用上限、单轮累计输入 Token 预算、会话路径复盘与上限护栏；预算拒绝后若在后续模型步连续无视拒绝，自动终止本轮请求以避免重复重发大上下文。
-- **同轮只读结果记忆**：同一回合、同一工作目录下对 \`read\`、\`grep\`、\`glob\` 以相同参数重复调用且文件未变化时，直接引用本轮已有结果并附摘要；需要重新核实时原样重试一次即放行。任何写入或命令执行会自动清空记忆。
-- **长任务协同**：当会话处于活跃的长任务验收流程时，硬拦截自动让位给长任务自身的任务级预算（\`JobBudget\`），仅保留组批纪律、高上下文提醒与运行统计。
+- **本轮即时贴（执行游标 · 1.12.0）**：在长任务自主执行中自动启用（普通会话也可在消息中附带 \`#即时贴\` 按需开启）。模型通过原生 \`sticky_note\` 工具维护短期「当前 / 下一步 / 阻塞」游标，整张覆盖、按需读取、超时或交付自动清理；压缩/裁剪上下文后自动重锚，并实时显示在右侧长任务驾驶舱中，支持用户随时编辑置顶或一键清除。
+- **同轮只读结果记忆**：同一回合、同一工作目录下对 \`read\`、\`grep\`、\`glob\` 以相同参数重复调用且文件未变化时，直接引用本轮已有结果并附摘要；需要重新核实时原样重试一次即放行。任何写入或命令执行会自动清空记忆（更新 \`sticky_note\` 不会误清只读记忆）。
+- **长任务协同**：当会话处于活跃的长任务验收流程时，硬拦截自动让位给长任务自身的任务级预算（\`JobBudget\`），仅保留组批纪律、高上下文提醒、即时贴游标与运行统计。
 `
 
 export interface DisciplineController {
@@ -624,6 +625,7 @@ export function registerDiscipline(ctx: Context, config: DisciplineConfigSlice):
     if ((mode !== 'advisory' && mode !== 'guard') || !config.disciplineReadMemory.get()) return next()
 
     const state = ensureState(agent.session)
+    if (exec.name === 'sticky_note') return next()
     const field = READ_RESULT_FIELDS.get(exec.name)
     const tool = exec.toolSet && field ? ctx.tools.executable(exec.name, agent, exec.toolSet) : undefined
     const propSchema = (tool?.output?.schema as { properties?: Record<string, { type?: string }> } | undefined)?.properties
@@ -714,7 +716,7 @@ export function registerDiscipline(ctx: Context, config: DisciplineConfigSlice):
     try {
       skillsSvc.register({
         name: 'tool-discipline',
-        description: '全局工具调用与上下文额度纪律（1.11.0）：成批取证、只读复用、单轮 Token 预算、无视拒绝终止与运行统计。',
+        description: '全局工具调用、上下文额度纪律与本轮即时贴（1.12.0）：成批取证、只读复用、单轮 Token 预算、无视拒绝终止、执行游标与运行统计。',
         source: 'runtime',
         content: SKILL_MARKDOWN,
       })

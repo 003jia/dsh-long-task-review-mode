@@ -1,9 +1,9 @@
 export declare const en: {
     readonly signalReports: "Acceptance signals";
     readonly signalMinimum: "Minimum";
-    readonly title: "Long Task Mode";
-    readonly guideDesc: "Inspect the long-task plan, live progress, budgets and acceptance results";
-    readonly toggle: "Open long-task progress";
+    readonly title: "Auto-Loop";
+    readonly guideDesc: "Inspect the Auto-Loop plan, live progress, budgets, test guard and acceptance results";
+    readonly toggle: "Open Auto-Loop cockpit";
     readonly closePanel: "Close progress panel";
     readonly closeModal: "Close completion details";
     readonly close: "Close progress panel";
@@ -53,7 +53,7 @@ export declare const en: {
     readonly timeline: "Step timeline";
     readonly historySteps: "steps";
     readonly step: "Step";
-    readonly empty: "Enable Long Task Mode and send a request to track plans, budgets and acceptance here.";
+    readonly empty: "Enable Auto-Loop and send a request to track plans, budgets, test guard and acceptance here.";
     readonly unavailable: "Loop data unavailable; check that the host plugin is loaded";
     readonly loading: "Loading execution history…";
     readonly historyError: "Unable to load session history";
@@ -101,7 +101,7 @@ export declare const en: {
     readonly confidence: "Confidence";
     readonly assessmentTime: "Time";
     readonly omittedReviews: "Earlier assessments omitted";
-    readonly loopLabel: "Long task";
+    readonly loopLabel: "Auto-Loop";
     readonly idleTitle: "Ready";
     readonly seconds: "s";
     readonly strictlyAbove: "Above";
@@ -152,13 +152,15 @@ export declare const en: {
     readonly extendAssessments: "Additional assessments";
     readonly extendSave: "Add budget";
     readonly extendCancel: "Cancel";
-    readonly reportHeading: "Long-Task Acceptance Report";
+    readonly reportHeading: "Auto-Loop Acceptance Report";
     readonly reportJobId: "Task ID";
     readonly reportStatus: "Status";
     readonly reportRoute: "Route & Reviewer";
     readonly reportElapsed: "Active time";
     readonly reportTools: "Tool calls";
     readonly reportTokens: "Model tokens";
+    readonly reportCost: "Est. cost";
+    readonly reportTestGuard: "Test guard";
     readonly reportAssessments: "Assessments";
     readonly reportAccepted: "Accepted items";
     readonly reportNone: "None yet";
@@ -172,6 +174,28 @@ export declare const en: {
     readonly gap_constraints: "A requirement or constraint is not met.";
     readonly gap_defect: "The evidence shows a defect or failed operation.";
     readonly gap_none: "Below the threshold; inspect this requirement and its evidence.";
+    readonly stickyTitle: "Execution sticky note";
+    readonly stickyAdd: "Pin sticky note";
+    readonly stickyEdit: "Edit";
+    readonly stickyClear: "Clear";
+    readonly stickySave: "Save";
+    readonly stickyCancel: "Cancel";
+    readonly stickySourceModel: "AI";
+    readonly stickySourceUser: "Pinned";
+    readonly stickyRemaining: "left";
+    readonly stickyCurrent: "Current";
+    readonly stickyNext: "Next";
+    readonly stickyBlocked: "Blocked";
+    readonly stickyCurrentPlaceholder: "What is being executed right now…";
+    readonly stickyNextPlaceholder: "Immediate next step…";
+    readonly stickyBlockedPlaceholder: "Optional blocker or missing info…";
+    readonly stickyHint: "Short-lived execution cursor; auto-clears on finish or timeout.";
+    readonly testGuardLabel: "Test guard";
+    readonly testGuardBlocked: "Blocked";
+    readonly testGuardReview: "Skip review";
+    readonly testGuardDeclared: "Declared test edit";
+    readonly testGuardAdded: "New tests";
+    readonly failedDimLabel: "Below floor";
     readonly signal_correctness: string;
     readonly signal_verification: string;
     readonly signal_consistency: string;
@@ -182,8 +206,11 @@ export declare const en: {
     readonly signal_freshness: string;
     readonly signal_receiptHealth: string;
     readonly signal_outOfScope: string;
+    readonly signal_testIntegrity: string;
+    readonly signal_noWeakening: string;
+    readonly signal_skipDelta: string;
 };
-/** Simplified Chinese copy for the Long-Task cockpit. */
+/** Simplified Chinese copy for the Auto-Loop cockpit. */
 export declare const zh: Record<keyof typeof en, string>;
 /** Translation keys consumed by the panel and header toggle. */
 export type LoopKey = keyof typeof en;

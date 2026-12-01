@@ -65,6 +65,9 @@ const hostHints = {
   freshness: 'Rerun verification after the last edit and cite the newer receipt.',
   receiptHealth: 'Repair the failed operation and cite its successful rerun.',
   outOfScope: 'Reconcile the recorded writes with the paths declared in the plan.',
+  testIntegrity: 'Revert undeclared test/config edits or declare them in plan.md testEdits with a reason.',
+  noWeakening: 'Remove skipped/commented tests, trivial assertions, or type/lint suppressions.',
+  skipDelta: 'Verify why skipped/todo test count increased and restore or explain skipped tests.',
 }
 
 export const signalNames = [...rubric.map(entry => entry.name), ...Object.keys(hostHints)]

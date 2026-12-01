@@ -3,6 +3,7 @@ export interface ProtocolInput {
     route: 'pending' | 'coding' | 'non_coding';
     nonCodingMode: 'direct' | 'selfCheck' | 'independent';
     reviewEnabled: boolean;
+    behaviorCheckDirectory?: string | null;
     implementationPlanPath: string | null;
     fresh: boolean;
     revisionPending: boolean;

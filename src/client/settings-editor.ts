@@ -68,9 +68,9 @@ export class SaveGroup<T extends object> implements SaveStatus {
 
 function sections(settings: Snapshot['settings']) {
   const { independentReview, nonCodingMode, reviewerArbitration, reviewerArbitrationMargin,
-    reviewerSignals = 'off', reviewerSignalGates = {}, autoDelegate, maxDelegates, maxCost, inputPerMillion, outputPerMillion, maxModelTokens, confirmPlan, ...budget } = settings
+    reviewerSignals = 'off', reviewerSignalGates = {}, testGuard = 'gate', autoDelegate, maxDelegates, maxCost, inputPerMillion, outputPerMillion, maxModelTokens, confirmPlan, ...budget } = settings
   return {
-    policy: { independentReview, nonCodingMode, reviewerArbitration, reviewerArbitrationMargin, reviewerSignals, reviewerSignalGates },
+    policy: { independentReview, nonCodingMode, reviewerArbitration, reviewerArbitrationMargin, reviewerSignals, reviewerSignalGates, testGuard },
     delegation: { autoDelegate, maxDelegates }, budget,
     cost: { maxCost, inputPerMillion, outputPerMillion, maxModelTokens },
   }

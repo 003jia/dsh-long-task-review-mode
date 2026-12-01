@@ -1,5 +1,7 @@
 /** JSON projection shared by the host observer and its browser panel. */
 import type { ReviewSignal } from '../reviewer-signals.ts';
+import type { FailedDimension } from '../laya/types.ts';
+import type { TestGuardSummary } from '../loop/test-guard.ts';
 /** Observable execution phases; model internals are not inferred. */
 export type LoopPhase = 'idle' | 'input' | 'model' | 'tools' | 'feedback' | 'assessing' | 'done' | 'aborted' | 'blocked' | 'error' | 'limited' | 'interrupted';
 /** Model-declared checklist; approval comes only from matching assessment records. */
@@ -16,6 +18,8 @@ export interface LoopTaskReview extends LoopTask {
     passed: boolean;
     reason: string;
     reused: boolean;
+    failedDimensions?: FailedDimension[] | undefined;
+    testGuard?: TestGuardSummary | undefined;
     score: {
         rate: number;
         signals?: ReviewSignal[] | undefined;
@@ -55,6 +59,8 @@ export interface LoopReview {
     items?: LoopTaskReview[] | undefined;
     passedItems?: number | undefined;
     totalItems?: number | undefined;
+    failedDimensions?: FailedDimension[] | undefined;
+    testGuard?: TestGuardSummary | undefined;
     score: {
         rate: number;
         confidence: number | null;
@@ -142,11 +148,27 @@ export interface ToolUsageState {
     session: Record<string, ToolUsageCounts>;
     calls: Record<string, Record<string, ToolUsageCall>>;
 }
+/** Short-lived execution cursor mirrored from `plugin:long-task/sticky`. */
+export interface StickyNote {
+    current: string;
+    next: string;
+    blocked: string;
+    updatedAt: number;
+    ttlMs: number;
+    source: 'model' | 'user';
+    jobId: string | null;
+}
+/** Object wrapper published through the `claude-loop-sticky` session projection. */
+export interface StickyView {
+    note: StickyNote | null;
+}
 declare module '@deepseek-ai/dsh-session-projection' {
     interface SessionProjectionMap {
         /** Latest turn's execution graph and retained step ledger. */
         'claude-loop-flow': LoopFlow;
         /** Bounded-by-tool-name aggregates, never arguments or results. */
         'claude-loop-tool-usage': ToolUsageView;
+        /** Active short-lived execution sticky note (`current` / `next` / `blocked`). */
+        'claude-loop-sticky': StickyView;
     }
 }

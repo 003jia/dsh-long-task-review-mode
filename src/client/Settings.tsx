@@ -50,6 +50,7 @@ const disciplineAdvFields = [
   ['disciplineReviewAt', 0, 100000, 1, 100],
   ['disciplineSessionStop', 0, 100000, 1, 200],
   ['disciplineStopAfter', 0, 20, 1, 2],
+  ['disciplineStickyTtlMinutes', 1, 240, 1, 30],
 ] as const
 
 function serviceDot(phase: string): StateDotState {
@@ -64,6 +65,7 @@ export function Settings({ editor, t }: Props) {
   useSyncExternalStore(editor.subscribe, editor.version)
   useEffect(() => { void editor.open() }, [editor])
   const signalTabs = useId()
+  const testGuardTabs = useId()
   const disciplineTabs = useId()
   const presetRevision = useRef(0)
   const revision = presetRevision.current
@@ -183,6 +185,18 @@ export function Settings({ editor, t }: Props) {
             </div>
           ))}
           <Feedback group={policy} name="reviewerSignals" t={t} />
+        </div>
+        <div className={css.control}>
+          <div className={css.segmentedRow}>
+            <span>{t('testGuard')}</span>
+            <SegmentedControl id={testGuardTabs} label={t('testGuard')} value={policy.value.testGuard ?? 'gate'}
+              options={[{value:'off',label:t('testGuardOff')},{value:'observe',label:t('testGuardObserve')},{value:'gate',label:t('testGuardGate')}]}
+              onChange={testGuard => policy.change({testGuard}, 'testGuard')} />
+          </div>
+          <p className={css.muted}>
+            {t((policy.value.testGuard ?? 'gate') === 'gate' ? 'testGuardGateHint' : (policy.value.testGuard ?? 'gate') === 'observe' ? 'testGuardObserveHint' : 'testGuardOffHint')}
+          </p>
+          <Feedback group={policy} name="testGuard" t={t} />
         </div>
         <Choice
           name="nonCodingMode"
@@ -549,13 +563,21 @@ export function Settings({ editor, t }: Props) {
         />
         <p className={css.muted}>{t('toolHint')}</p>
         <p className={css.muted}>{t('deferHint')}</p>
-        <Toggle
-          name="confirmPlan"
-          t={t}
-          group={loop}
-          value={loop.value.confirmPlan}
-          change={v => loop.change({ confirmPlan: v }, 'confirmPlan')}
-        />
+          <Toggle
+            name="confirmPlan"
+            t={t}
+            group={loop}
+            value={loop.value.confirmPlan}
+            change={v => loop.change({ confirmPlan: v }, 'confirmPlan')}
+          />
+          <Toggle
+            name="disciplineStickyEnabled"
+            t={t}
+            group={loop}
+            value={loop.value.disciplineStickyEnabled ?? true}
+            change={v => loop.change({ disciplineStickyEnabled: v }, 'disciplineStickyEnabled')}
+          />
+          <p className={css.muted}>{t('disciplineStickyHint')}</p>
 
         <div className={css.subGroup}>
           <h4>{t('disciplineTitle')}</h4>

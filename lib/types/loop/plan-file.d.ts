@@ -20,6 +20,15 @@ export declare const planDocumentSchema: z.ZodObject<{
         affectedPaths: z.ZodArray<z.ZodString>;
         critical: z.ZodBoolean;
         checks: z.ZodDefault<z.ZodArray<z.ZodString>>;
+        testEdits: z.ZodOptional<z.ZodArray<z.ZodObject<{
+            path: z.ZodString;
+            reason: z.ZodString;
+        }, z.core.$strict>>>;
+        behaviorChecks: z.ZodOptional<z.ZodArray<z.ZodObject<{
+            requirement: z.ZodString;
+            file: z.ZodString;
+        }, z.core.$strict>>>;
+        reviewOnlyReason: z.ZodOptional<z.ZodString>;
     }, z.core.$strict>>;
     exceptions: z.ZodObject<{
         recoverable: z.ZodString;
@@ -56,6 +65,15 @@ export declare const boundPlanSchema: z.ZodObject<{
             affectedPaths: z.ZodArray<z.ZodString>;
             critical: z.ZodBoolean;
             checks: z.ZodDefault<z.ZodArray<z.ZodString>>;
+            testEdits: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                path: z.ZodString;
+                reason: z.ZodString;
+            }, z.core.$strict>>>;
+            behaviorChecks: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                requirement: z.ZodString;
+                file: z.ZodString;
+            }, z.core.$strict>>>;
+            reviewOnlyReason: z.ZodOptional<z.ZodString>;
         }, z.core.$strict>>;
         exceptions: z.ZodObject<{
             recoverable: z.ZodString;
@@ -68,11 +86,30 @@ export declare const boundPlanSchema: z.ZodObject<{
             affectedTaskIds: z.ZodArray<z.ZodString>;
         }, z.core.$strict>>;
     }, z.core.$strict>;
+    behaviorContract: z.ZodOptional<z.ZodObject<{
+        version: z.ZodLiteral<1>;
+        tasks: z.ZodArray<z.ZodObject<{
+            id: z.ZodString;
+            checks: z.ZodArray<z.ZodObject<{
+                requirement: z.ZodString;
+                file: z.ZodString;
+                sha256: z.ZodString;
+            }, z.core.$strict>>;
+            reviewOnlyReason: z.ZodOptional<z.ZodString>;
+            retiredChecks: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                requirement: z.ZodString;
+                file: z.ZodString;
+                sha256: z.ZodString;
+            }, z.core.$strict>>>;
+        }, z.core.$strict>>;
+    }, z.core.$strict>>;
 }, z.core.$strip>;
 export type PlanDocument = z.infer<typeof planDocumentSchema>;
 export type BoundPlan = z.infer<typeof boundPlanSchema>;
-/** Example returned to the primary model before it creates the task's own plan.md. */
+/** An unchanged example for historic or unversioned jobs. */
 export declare const planTemplate: string;
+/** A new coding job freezes the actual script and binds its behavior to the literal user request. */
+export declare const behaviorPlanTemplate: string;
 /**
  * Parse exactly one JSON block in plan.md and validate task ordering and revision history.
  * @param content - complete bounded Markdown text.

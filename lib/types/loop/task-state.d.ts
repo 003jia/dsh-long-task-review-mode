@@ -1,4 +1,4 @@
-import type { LayaCompletionScore, LayaTaskAssessment, LayaTaskItem } from '../laya/types.ts';
+import type { FailedDimension, LayaCompletionScore, LayaTaskAssessment, LayaTaskItem } from '../laya/types.ts';
 import type { ReviewState } from './completion-review.ts';
 /** Stable digest of one JSON-serializable value. */
 export declare function digest(value: unknown): string;
@@ -6,6 +6,10 @@ export declare function digest(value: unknown): string;
 export declare function fingerprint(task: LayaTaskItem, receipts: Record<string, string>): string;
 /** Minimum rate for each auxiliary rubric dimension; completion alone cannot pass a weak delivery. */
 export declare const DIMENSION_FLOOR = 0.5;
+/** Extract rubric dimensions below the configured floor, sorted worst-first. */
+export declare function failedDimensions(score: LayaCompletionScore | null, floor?: number): FailedDimension[];
+/** Format actionable dimension-level repair guidance naming the weakest dimension and exact shortfall. */
+export declare function formatFailedDimensionsHint(dims: readonly FailedDimension[]): string;
 /**
  * Apply the acceptance policy to one score. Legacy cached scores predate dimension recording
  * and keep their original rate + critical decision.

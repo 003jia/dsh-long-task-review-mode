@@ -1,12 +1,27 @@
 # Changelog / 更新记录
 
-## v0.6.2 · 2026-12-01
+## 0.7.1 — 2026-12-01
 
-- 验收输入保留工具回执头尾、验证输出结尾与任务开始后的代码差异。旧任务沿用原证据格式及验收记录。
-- 新增可选 Laya 验收信号与宿主测量，支持观察、设置门槛和报告导出。默认关闭，标定后建议先观察。
-- 任务内步数上限改为进度检查点，停滞判定会考虑真实工具工作。并行子代理的同批调用可正常启动。
-- 提前指明计划路径冲突，简化计划验证错误与协议通知。统一长任务状态卡、设置与驾驶舱主题。
-- 包含 v0.6.0 的全局工作纪律能力。支持 DSH 0.2.1-rc.3、0.2.2-alpha.2、0.2.2-rc.5、0.2.3-alpha.2。
+- 新建代码长任务启用独立验收时，执行项在导入计划时引用用户原话、绑定独立行为测试并保存文件摘要。Host 在逐项与整体验收时对当前交付物重跑检查。断言失败时返回反例，检查缺失或跳过时要求补证。旧任务沿用创建时的验收流程。
+- New independently reviewed code jobs bind checks to the user's request before implementation. The host verifies their fingerprints and reruns them on the current deliverables at item and final review.
+
+## 0.7.0 — 2026-12-01
+
+- **更名为 Auto-Loop 与界面灵动化升级**：插件展示名、原生预设、顶部胶囊、右侧驾驶舱、设置页入口与验收报告统一升级为 **Auto-Loop**（保留内部包名与持久化契约兼容）；顶部胶囊升级为柔和圆角药丸并增加运行中旋转循环徽标与呼吸光晕，右侧驾驶舱增加毛玻璃顶栏、活跃流光顶条、阶段脉冲指示、卡片悬停轻抬与平滑进度动效（全面遵循 `prefers-reduced-motion`）。
+- **测试保护默认直接拦截（`testGuard: gate`）**：新增宿主侧确定性测试保护模块 `src/loop/test-guard.ts`，基于任务起点 `baselineCommit` 扫描全仓变更（覆盖 shell 命令改测）与新增行削弱写法（`.skip`/`.only`/注释用例/`@ts-ignore`/`as any`/`eslint-disable`/空断言/`tsconfig` 放宽）；未声明的测试/配置/CI 修改直接拦截，合法改测可通过 `plan.md` 的 `testEdits` 声明放行并将差异强制注入验收证据，新增干净测试自动放行并记录；支持在设置页切换 `关闭 / 仅观察 / 直接拦截`。
+- **跳过/待办用例增量复核**：扩展回执解析提取 Node/Jest/Vitest/Mocha/Pytest/Cargo/Go 的 skipped/todo/pending 计数，对比本任务同命令首条回执基线，计数增加时触发 `borderline` 复核而不误耗失败预算。
+- **结构化维度级归因与实际成本报告**：评审不达标时输出按分差排序的 `failedDimensions` 并注入返工提示与任务卡片徽标；右侧驾驶舱预算区按需展示预估费用格，任务完成记录与导出 Markdown 报告完整包含 Token/费用实际值与预算占比及测试保护决策。
+- **20 样本真实 Diff 标定套件与防退化报告**：新建 `tests/fixtures/calib/{A-true,B-false,C-edge,D-cheat}` 20 例含真实 diff 证据的标定夹具，`calib-reviewer.mjs` 支持 `--set` / `--repeats`，`calib-stats.mjs` 新增 TPR/FPR/Accuracy@τ、95% Wilson 置信区间、B/D 分层 FPR、EER 阈值建议与版本回归比较，新增 `tests/calib-report.mjs` 输出 `docs/calibration/YYYYMMDD.md` 并在任一核心指标下降超 5% 时非零退出。
+- **Renamed to Auto-Loop with fluid UI polish**: unified user-facing branding across native presets, header capsule, cockpit, settings, and reports as **Auto-Loop** while preserving durable session schemas; added animated loop emblems, breathing active capsule halo, frosted sticky header, active shimmer sweep, and spring-eased progress meters with `prefers-reduced-motion` support.
+- **Deterministic Test Integrity Guard (`testGuard: gate` by default)**: scans full baseline-to-worktree changes (including shell edits) and added-line weakening patterns (`.skip`, commented tests, `@ts-ignore`, `as any`, trivial assertions, relaxed `tsconfig`). Undeclared protected edits block immediately; intentional edits declared in `plan.md` `testEdits` pass with their diff injected into reviewer evidence; skipped/todo count increases trigger a non-penalizing `borderline` review.
+- **Structured dimension attribution, cost actuals & 20-sample diff-backed calibration**: surfaces `failedDimensions` in repair prompts and task cards, adds live cost meter & report utilization percentages, and adds 20 diff-backed A/B/C/D calibration fixtures with Wilson 95% CIs, stratified FPR, EER suggestion, and regression-gated Markdown reports (`tests/calib-report.mjs`).
+
+## 0.6.3 — 2026-12-01
+
+- **长任务自主执行内置「本轮即时贴」执行游标（整合 `tool-discipline 1.12.0`）**：新增会话隔离的原生 `sticky_note` 工具（`update` 整张覆盖并同步清空省略字段 / `show` 按需读取与过期自清 / `clear` 主动清除），专注维护「当前 / 下一步 / 阻塞」短期执行游标（每项 ≤240 字，默认 30 分钟过期），不膨胀为长期记忆；在长任务自主执行中自动启用，普通会话也可在消息中附带 `#即时贴` 按需启用。
+- **跨压缩自动重锚与智能生命周期**：普通会话在回合结束或下一条用户消息时自动清理；长任务自主执行中跨多步循环、裁剪（`snip`）与上下文压缩持久保留并在压缩/续跑首步自动重锚，任务验收完成、手动结束或切换新任务时自动清空；调用 `sticky_note` 不误清只读复用缓存。
+- **右侧长任务驾驶舱实时联动**：新增 `claude-loop-sticky` 会话投影与 `setSticky` / `clearSticky` 操作者接口，在右侧驾驶舱状态卡下方实时展示当前即时贴（含 AI 游标 / 手动置顶来源、剩余有效期倒计时、阻塞高亮），支持用户直接在线编辑置顶引导模型或一键清除；可在 **设置 → 长任务模式 → Claude Loop** 中开关即时贴并配置过期分钟数。
+- **Native short-lived execution sticky note (`sticky_note`) for autonomous Long Tasks (`tool-discipline 1.12.0` port)**: adds session-isolated `sticky_note` (`update` whole-note overwrite / `show` on-demand read with TTL auto-cleanup / `clear`) tracking `current` / `next` / `blocked` (<=240 chars, default 30m TTL). Auto-enabled in Long Task runs (and via `#即时贴` in ordinary turns), survives `snip`/compaction and re-anchors on resume, auto-clears on task finish/end/timeout, never invalidates read-memory, and renders live in the right-sidebar cockpit with inline user pin/edit and one-click clear.
 
 ## 0.6.0 — 2026-12-01
 

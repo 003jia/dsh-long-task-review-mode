@@ -164,7 +164,7 @@ try {
 
   // 1. Default guard rules, reply-stats rule, and runtime skill
   const skill = await ctx.skills.get('tool-discipline', { cwd: root })
-  assert.match(skill?.content ?? '', /1\.11\.0/)
+  assert.match(skill?.content ?? '', /1\.12\.0/)
   const s1 = await createAgent('disc-1')
   assert.equal((await runTurn(s1, 'Hi', [[text('Hello!\n---\n⏱ 工具调用 0 次')]])).kind, 'completed')
   const sysText = JSON.stringify(requests[0].messages)
@@ -275,6 +275,72 @@ try {
   ])).kind, 'completed')
   assert.deepEqual(admitted, [101, 102, 103, 104], 'active long-task session is not capped by ordinary 2-call guard')
   checks.push('Active long-task sessions defer hard discipline caps to durable JobBudget')
+
+  // 6. Sticky note (1.12.0 port): whole-note overwrite, read-memory preservation, compaction re-anchor,
+  //    auto-clear on job completion, operator setSticky/clearSticky, `#即时贴` activation & ordinary turn cleanup
+  const s5 = await createAgent('disc-sticky-long')
+  await ctx.longTasks.request({ op: 'long', sessionId: s5.id })
+  const stickySample = join(root, 'sticky-sample.txt')
+  writeFileSync(stickySample, 'alpha\nbeta\ngamma\n', 'utf8')
+  assert.equal((await runTurn(s5, 'Track progress with sticky note during long task', [
+    [call('st-route', 'loop_tasks', { kind: 'non_coding', reason: 'Sticky note integration test' })],
+    [call('st-r1', 'read', { file_path: stickySample })],
+    [call('st-u1', 'sticky_note', { action: 'update', current: '实现登录接口', next: '补充单测', blocked: '等待 schema' })],
+    // Calling sticky_note must NOT invalidate same-turn read memory!
+    [call('st-r2', 'read', { file_path: stickySample })],
+    // Whole-note overwrite omitting `blocked` clears `blocked`
+    [call('st-u2', 'sticky_note', { action: 'update', current: '运行单测', next: '提交验收' })],
+    [call('st-s1', 'sticky_note', { action: 'show' })],
+    // Snip/prune history mid-run: next model step must automatically re-anchor the sticky note in runtime-context!
+    [call('st-snip', 'snip', { keep_recent: 2, reason: 'compact before final step' })],
+    [text('Progress tracked and delivered.')],
+  ])).kind, 'completed')
+  assert.equal(toolResultOf(s5, 'st-r2').message.isError, true, 'sticky_note must not wipe read-memory cache')
+  const shownAfterOverwrite = toolResultOf(s5, 'st-s1').message.content[0].text
+  assert.match(shownAfterOverwrite, /当前：运行单测/)
+  assert.match(shownAfterOverwrite, /下一步：提交验收/)
+  assert.doesNotMatch(shownAfterOverwrite, /阻塞：/, 'omitted field is cleared on overwrite')
+  const postSnipCtx = JSON.stringify(requests[7].messages.findLast(m => m.source.kind === 'runtime-context') ?? '')
+  assert.match(postSnipCtx, /【本轮即时贴】.*当前：运行单测/, 'sticky note survives snip/compaction and re-anchors in long task')
+  assert.equal(ctx.sessionProjections.stateOf(s5.session, 'claude-loop-sticky').note, null, 'completing long task auto-clears sticky note')
+
+  // Operator setSticky pins a user-sourced sticky note visible to both projection and active turn context
+  const s5b = await createAgent('disc-sticky-operator')
+  await ctx.longTasks.request({ op: 'long', sessionId: s5b.id })
+  await ctx.longTasks.request({
+    op: 'setSticky',
+    sessionId: s5b.id,
+    current: '优先修复边界条件',
+    next: '执行矩阵验证',
+  })
+  assert.equal(ctx.sessionProjections.stateOf(s5b.session, 'claude-loop-sticky').note?.source, 'user')
+  assert.equal((await runTurn(s5b, 'Proceed with operator pinned note', [
+    [call('op-route', 'loop_tasks', { kind: 'non_coding', reason: 'Acknowledge pinned note' })],
+    [text('Acknowledged pinned note.')],
+  ])).kind, 'completed')
+  const userPinnedCtx = JSON.stringify(requests[0].messages.findLast(m => m.source.kind === 'runtime-context') ?? '')
+  assert.match(userPinnedCtx, /【本轮即时贴（用户置顶）】.*优先修复边界条件/)
+
+  // Operator clearSticky & ending an active long task both clear the sticky note
+  await ctx.longTasks.request({ op: 'long', sessionId: s5b.id })
+  await ctx.longTasks.request({ op: 'setSticky', sessionId: s5b.id, current: '待清除项' })
+  assert.equal(ctx.sessionProjections.stateOf(s5b.session, 'claude-loop-sticky').note?.current, '待清除项')
+  await ctx.longTasks.request({ op: 'clearSticky', sessionId: s5b.id })
+  assert.equal(ctx.sessionProjections.stateOf(s5b.session, 'claude-loop-sticky').note, null)
+  await ctx.longTasks.request({ op: 'setSticky', sessionId: s5b.id, current: '结束前自动清理' })
+  await ctx.longTasks.request({ op: 'end', sessionId: s5b.id })
+  assert.equal(ctx.sessionProjections.stateOf(s5b.session, 'claude-loop-sticky').note, null, 'ending long task auto-clears sticky note')
+
+  // Ordinary session: `#即时贴` unlocks sticky_note for that turn and auto-clears on turn end
+  const s6 = await createAgent('disc-sticky-ordinary')
+  assert.equal((await runTurn(s6, '帮我排查配置问题 #即时贴', [
+    [call('os-u1', 'sticky_note', { action: 'update', current: '检查配置项', next: '给出结论' })],
+    [call('os-s1', 'sticky_note', { action: 'show' })],
+    [text('Done.')],
+  ])).kind, 'completed')
+  assert.match(toolResultOf(s6, 'os-s1').message.content[0].text, /当前：检查配置项/)
+  assert.equal(ctx.sessionProjections.stateOf(s6.session, 'claude-loop-sticky').note, null, 'ordinary turn end auto-clears sticky note')
+  checks.push('Sticky note (1.12.0): overwrite semantics, read-memory preservation, snip/compaction re-anchor, operator pinning, job-finish/end cleanup and #即时贴 ordinary turns verified')
 
   console.log(JSON.stringify({ ok: true, checks }, null, 2))
 } finally {

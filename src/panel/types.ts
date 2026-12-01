@@ -1,5 +1,7 @@
 /** JSON projection shared by the host observer and its browser panel. */
 import type { ReviewSignal } from '../reviewer-signals.ts'
+import type { FailedDimension } from '../laya/types.ts'
+import type { TestGuardSummary } from '../loop/test-guard.ts'
 import type {} from '@deepseek-ai/dsh-session-projection/types'
 
 /** Observable execution phases; model internals are not inferred. */
@@ -19,6 +21,8 @@ export interface LoopTaskReview extends LoopTask {
   passed: boolean
   reason: string
   reused: boolean
+  failedDimensions?: FailedDimension[] | undefined
+  testGuard?: TestGuardSummary | undefined
   score: { rate: number; signals?: ReviewSignal[] | undefined; gap?: 'missing' | 'partial' | 'evidence' | 'constraints' | 'defect' | 'none' | undefined } | null
 }
 
@@ -57,6 +61,8 @@ export interface LoopReview {
   items?: LoopTaskReview[] | undefined
   passedItems?: number | undefined
   totalItems?: number | undefined
+  failedDimensions?: FailedDimension[] | undefined
+  testGuard?: TestGuardSummary | undefined
   score: {
     rate: number
     confidence: number | null
@@ -131,11 +137,29 @@ export interface ToolUsageState {
   calls: Record<string, Record<string, ToolUsageCall>>
 }
 
+/** Short-lived execution cursor mirrored from `plugin:long-task/sticky`. */
+export interface StickyNote {
+  current: string
+  next: string
+  blocked: string
+  updatedAt: number
+  ttlMs: number
+  source: 'model' | 'user'
+  jobId: string | null
+}
+
+/** Object wrapper published through the `claude-loop-sticky` session projection. */
+export interface StickyView {
+  note: StickyNote | null
+}
+
 declare module '@deepseek-ai/dsh-session-projection' {
   interface SessionProjectionMap {
     /** Latest turn's execution graph and retained step ledger. */
     'claude-loop-flow': LoopFlow
     /** Bounded-by-tool-name aggregates, never arguments or results. */
     'claude-loop-tool-usage': ToolUsageView
+    /** Active short-lived execution sticky note (`current` / `next` / `blocked`). */
+    'claude-loop-sticky': StickyView
   }
 }

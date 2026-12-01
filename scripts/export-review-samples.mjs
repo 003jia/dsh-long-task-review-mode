@@ -32,7 +32,7 @@ session ??= /^session-/.test(basename(dirname(file))) ? basename(dirname(file)) 
 const short = session.replace(/^session-/, '').slice(0,8)
 if (!/^[\w-]{1,8}$/.test(short)) throw new Error('Invalid session identifier in journal metadata')
 const samples = samplesFromJournal(lines,session)
-const out = values.out ? resolve(values.out) : resolve(import.meta.dirname,'../test-results/long-task-review-samples',short+'.json')
+const out = values.out ? resolve(values.out) : resolve(import.meta.dirname,'../../../skill-checks/long-task-review-samples',short+'.json')
 let prior
 try { prior = JSON.parse(readFileSync(out,'utf8')) } catch (error) { if (error.code !== 'ENOENT') throw error }
 if (prior) {

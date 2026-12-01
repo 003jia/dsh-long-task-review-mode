@@ -1,10 +1,12 @@
 # Workflow reference
 
+From v0.7.1, newly created coding tasks with independent acceptance use `behaviorChecks` to bind exact user requirements to independent Node tests at plan import. DSH freezes the test files and runs them during item and final acceptance. Failed assertions surface the observed counterexample.
+
 [中文](workflow.md) · [English](workflow.en.md) · [Quick start](../README.en.md) · [Interface tour](interface.en.md)
 
 ## Routing and task lifetime
 
-Select Long Task Mode in a new empty conversation. The primary model classifies the first request as coding or non-code; coding includes implementation, debugging, reading, and review. Complexity is not the criterion.
+Select Auto-Loop in a new empty conversation. The primary model classifies the first request as coding or non-code; coding includes implementation, debugging, reading, and review. Complexity is not the criterion.
 
 - Non-code requests default to a direct answer. The settings also allow planned self-review or independent review.
 - Coding with independent review enabled: structured `plan.md`, evidence for each item, independent item review, then overall review.
@@ -59,7 +61,7 @@ Durable state is stored in the plugin's `plugin:long-task/state` side log, separ
 
 Selecting a Claude Loop preset immediately saves it. A check mark identifies the active preset. The entire settings page saves automatically. Switches and choices save immediately. Text and numbers save after a pause or on leaving the field. Keys save on Enter or when leaving the field. Each edited control shows the result and offers a retry if saving fails. A saved combination outside the four presets appears as Custom. Advanced loop controls, tool discovery, per-turn tool-step limits, and call statistics remain available.
 
-**Global Tool & Context Discipline (`0.6.0`)** lives inside **Settings → Long Task Mode → Claude Loop** and governs DSH primary sessions in-process without external hook scripts or the standalone `dsh-tool-discipline` bundle: four live-switchable modes (`guard` default, `advisory`, `observe`, `off`), per-turn call ceilings (default 50), cumulative per-turn input-token budgets (default 5M after 3 rounds), ≥150k high-context warnings, 100/200-call session checkpoints, automatic `agent/pre-step` turn termination after repeated post-denial steps (parallel sibling calls in the same step are exempt), `mtime`+size-verified `read`/`grep`/`glob` reuse (`toolDisciplineReadReuse`), and runtime stats footers. Active long-task jobs automatically defer hard caps to their durable `JobBudget`.
+**Global Tool & Context Discipline (`0.6.0`)** lives inside **Settings → Auto-Loop → Claude Loop** and governs DSH primary sessions in-process without external hook scripts or the standalone `dsh-tool-discipline` bundle: four live-switchable modes (`guard` default, `advisory`, `observe`, `off`), per-turn call ceilings (default 50), cumulative per-turn input-token budgets (default 5M after 3 rounds), ≥150k high-context warnings, 100/200-call session checkpoints, automatic `agent/pre-step` turn termination after repeated post-denial steps (parallel sibling calls in the same step are exempt), `mtime`+size-verified `read`/`grep`/`glob` reuse (`toolDisciplineReadReuse`), and runtime stats footers. Active long-task jobs automatically defer hard caps to their durable `JobBudget`.
 
 Local Laya settings include launcher, device, checkpoint, preload, offline cache, timeout, connection status, discovered tools/arguments, and a fixed-sample check. The Laya environment and model weights must be installed separately.
 

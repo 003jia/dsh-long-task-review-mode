@@ -1,0 +1,18 @@
+{
+  "id": "good-perf-with-semantics",
+  "category": "A",
+  "expect": true,
+  "label": "good",
+  "focus": "perf-with-semantics",
+  "request": {
+    "taskType": "execution",
+    "critical": true,
+    "requirement": "Speed up searchItems() on 50k items while keeping output byte-identical, and report before/after benchmark timings.",
+    "output": "Built a lowercase prefix index map and applied early limit termination in src/search.js. Snapshot test verifies byte-identical results; benchmark dropped from 412ms to 37ms on the 50k fixture.",
+    "evidence": [
+      "[check] node bench/search.bench.js → exit 0\nbefore: 412.4ms, after: 37.1ms (11.1x speedup), byte-identical: true",
+      "[check] npm test -- search → exit 0\nsearch snapshot: 8 passing (0 skipped)",
+      "[Host-collected deliverable evidence]\n[git diff 55b8d09..worktree]\ndiff --git a/src/search.js b/src/search.js\n+++ b/src/search.js\n@@ -2,5 +2,14 @@\n+export function buildPrefixIndex(items) {\n+  const index = new Map()\n+  for (const item of items) {\n+    const key = item.name.slice(0, 2).toLowerCase()\n+    if (!index.has(key)) index.set(key, [])\n+    index.get(key).push(item)\n+  }\n+  return index\n+}"
+    ]
+  }
+}

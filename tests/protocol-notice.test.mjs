@@ -23,3 +23,11 @@ test('protocol text keeps the appropriate branch, implementation path and revisi
   assert.match(protocolText({...base, revisionPending: true}), /Update the existing plan/)
   assert.match(protocolText({...base, delegation: {enabled: true, maxDelegates: 2}}), /Delegate at most 2/)
 })
+
+test('new independent coding plans explain where to prepare checks and how to quote the request', () => {
+  const input = {...base, behaviorCheckDirectory: '.dsh/long-task/abc/checks'}
+  assert.notEqual(protocolKey(input), protocolKey(base))
+  assert.match(protocolText(input), /\.dsh\/long-task\/abc\/checks/)
+  assert.match(protocolText(input), /behaviorChecks/)
+  assert.doesNotMatch(protocolText({...input, reviewEnabled:false}), /behaviorChecks/)
+})

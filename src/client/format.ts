@@ -95,6 +95,25 @@ export function formatReviewerSummary(
 
 type AcceptanceSignals = readonly import('../reviewer-signals.ts').ReviewSignal[] | undefined
 
+/** Estimate actual cost spent from recorded tokens and configured/frozen per-million unit prices. */
+export function estimatedCostUsed(
+  job: JobState,
+  fallbackPrices?: { inputPerMillion?: number; outputPerMillion?: number },
+): number | null {
+  const inPrice = job.inputPerMillion > 0 ? job.inputPerMillion : (fallbackPrices?.inputPerMillion ?? 0)
+  const outPrice = job.outputPerMillion > 0 ? job.outputPerMillion : (fallbackPrices?.outputPerMillion ?? 0)
+  if (inPrice <= 0 || outPrice <= 0 || job.usageUnknown) return null
+  return (job.inputTokens * inPrice + job.outputTokens * outPrice) / 1_000_000
+}
+
+/** Format cost figures with appropriate precision (`0.0042`, `1.25`). */
+export function formatCostAmount(amount: number): string {
+  if (amount === 0) return '0.00'
+  if (amount < 0.01) return amount.toFixed(4)
+  if (amount < 10) return amount.toFixed(3)
+  return amount.toFixed(2)
+}
+
 export interface ReportLabels {
   heading: string
   jobId: string
@@ -104,6 +123,8 @@ export interface ReportLabels {
   elapsed: string
   toolCalls: string
   tokens: string
+  cost?: string
+  testGuard?: string
   assessments: string
   acceptedHeading: string
   none: string
@@ -122,10 +143,16 @@ export function buildAcceptanceReport(
   now: number,
   labels: ReportLabels,
   flow?: LoopFlow,
+  fallbackPrices?: { inputPerMillion?: number; outputPerMillion?: number },
 ): string {
   const limits = effectiveJobLimits(job)
   const elapsed = formatElapsedClock(jobLiveElapsedMs(job, now))
   const totalTokens = job.inputTokens + job.outputTokens
+  const tokenPct = limits && limits.modelTokens > 0 ? ` (${Math.round((totalTokens / limits.modelTokens) * 100)}%)` : ''
+  const costUsed = estimatedCostUsed(job, fallbackPrices)
+  const costLine = costUsed !== null || (limits && limits.cost > 0)
+    ? `- ${labels.cost ?? 'Cost'}: ${costUsed === null ? '—' : formatCostAmount(costUsed)}${limits && limits.cost > 0 ? ` / ${formatCostAmount(limits.cost)}${costUsed !== null ? ` (${Math.round((costUsed / limits.cost) * 100)}%)` : ''}` : ''}`
+    : null
   const lines = [
     `# ${labels.heading}`,
     '',
@@ -135,9 +162,13 @@ export function buildAcceptanceReport(
     `- ${labels.threshold}: ${job.threshold}%`,
     `- ${labels.elapsed}: ${elapsed}${limits ? ` / ${limits.minutes}m` : ''}`,
     `- ${labels.toolCalls}: ${job.toolCalls}${limits ? ` / ${limits.toolCalls}` : ''}`,
-    `- ${labels.tokens}: ${totalTokens.toLocaleString('en-US')}${limits ? ` / ${limits.modelTokens.toLocaleString('en-US')}` : ''}`,
+    `- ${labels.tokens}: ${totalTokens.toLocaleString('en-US')}${limits ? ` / ${limits.modelTokens.toLocaleString('en-US')}${tokenPct}` : ''}`,
+    ...(costLine ? [costLine] : []),
     `- ${labels.assessments}: ${job.assessments}${limits ? ` / ${limits.assessments}` : ''}`,
   ]
+  if (job.testGuard && job.testGuard !== 'off') {
+    lines.push(`- ${labels.testGuard ?? 'Test guard'}: ${job.testGuard}`)
+  }
   function addSignals(signals: AcceptanceSignals) {
     for (const signal of signals ?? []) lines.push(`  - ${labels.signalName?.(signal.name) ?? signal.name}: ${Math.round(signal.rate * 100)}%`)
   }
@@ -154,6 +185,16 @@ export function buildAcceptanceReport(
       lines.push(`- **${item.taskId}**${title ? ` · ${title}` : ''}: ${(item.score * 100).toFixed(1)}%${pathText}`)
       const matched = reviews.flatMap(review => review.items ?? []).find(row => row.id === item.taskId && row.passed && row.result === item.result
         && row.score?.rate === item.score && JSON.stringify(row.evidenceIds) === JSON.stringify(item.evidenceIds))
+      const guard = item.testGuard ?? matched?.testGuard
+      if (guard && (guard.addedTests.length || guard.declaredEdits.length || guard.undeclaredEdits.length || guard.weakening.length || guard.skipDeltas.length)) {
+        const parts: string[] = []
+        if (guard.addedTests.length) parts.push(`addedTests=${guard.addedTests.join(', ')}`)
+        if (guard.declaredEdits.length) parts.push(`declaredEdits=${guard.declaredEdits.map(e => `${e.path} (${e.reason})`).join('; ')}`)
+        if (guard.undeclaredEdits.length) parts.push(`undeclaredEdits=${guard.undeclaredEdits.map(e => e.path).join(', ')}`)
+        if (guard.weakening.length) parts.push(`weakening=${guard.weakening.map(w => `${w.file}:${w.line}`).join(', ')}`)
+        if (guard.skipDeltas.length) parts.push(`skipDeltas=${guard.skipDeltas.map(s => `${s.command} ${s.baseline}->${s.current}`).join('; ')}`)
+        lines.push(`  - ${labels.testGuard ?? 'Test guard'} (${guard.decision}): ${parts.join(' | ')}`)
+      }
       addSignals(item.signals ?? matched?.score?.signals)
     }
   }

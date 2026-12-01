@@ -9,9 +9,9 @@ export declare const loopFlowSchema: z.ZodObject<{
     phase: z.ZodEnum<{
         error: "error";
         input: "input";
+        blocked: "blocked";
         model: "model";
         idle: "idle";
-        blocked: "blocked";
         done: "done";
         tools: "tools";
         feedback: "feedback";
@@ -59,6 +59,16 @@ export declare const loopFlowSchema: z.ZodObject<{
         }>>;
         passedItems: z.ZodOptional<z.ZodNumber>;
         totalItems: z.ZodOptional<z.ZodNumber>;
+        failedDimensions: z.ZodOptional<z.ZodArray<z.ZodObject<{
+            dim: z.ZodEnum<{
+                evidence: "evidence";
+                coverage: "coverage";
+                constraints: "constraints";
+            }>;
+            score: z.ZodNumber;
+            floor: z.ZodNumber;
+        }, z.core.$strip>>>;
+        testGuard: z.ZodOptional<z.ZodType<import("../loop/test-guard.ts").TestGuardSummary, unknown, z.core.$ZodTypeInternals<import("../loop/test-guard.ts").TestGuardSummary, unknown>>>;
         items: z.ZodOptional<z.ZodArray<z.ZodObject<{
             id: z.ZodString;
             title: z.ZodString;
@@ -73,14 +83,24 @@ export declare const loopFlowSchema: z.ZodObject<{
             passed: z.ZodBoolean;
             reason: z.ZodString;
             reused: z.ZodBoolean;
+            failedDimensions: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                dim: z.ZodEnum<{
+                    evidence: "evidence";
+                    coverage: "coverage";
+                    constraints: "constraints";
+                }>;
+                score: z.ZodNumber;
+                floor: z.ZodNumber;
+            }, z.core.$strip>>>;
+            testGuard: z.ZodOptional<z.ZodType<import("../loop/test-guard.ts").TestGuardSummary, unknown, z.core.$ZodTypeInternals<import("../loop/test-guard.ts").TestGuardSummary, unknown>>>;
             score: z.ZodNullable<z.ZodObject<{
                 rate: z.ZodNumber;
                 signals: z.ZodOptional<z.ZodArray<z.ZodType<import("../reviewer-signals.ts").ReviewSignal, unknown, z.core.$ZodTypeInternals<import("../reviewer-signals.ts").ReviewSignal, unknown>>>>;
                 gap: z.ZodOptional<z.ZodEnum<{
-                    missing: "missing";
-                    partial: "partial";
                     evidence: "evidence";
                     constraints: "constraints";
+                    missing: "missing";
+                    partial: "partial";
                     defect: "defect";
                     none: "none";
                 }>>;
@@ -94,8 +114,8 @@ export declare const loopFlowSchema: z.ZodObject<{
             dimensions: z.ZodArray<z.ZodObject<{
                 name: z.ZodEnum<{
                     evidence: "evidence";
-                    constraints: "constraints";
                     coverage: "coverage";
+                    constraints: "constraints";
                 }>;
                 rate: z.ZodNumber;
             }, z.core.$strip>>;
@@ -157,8 +177,8 @@ export declare const loopFlowSchema: z.ZodObject<{
             status: z.ZodEnum<{
                 error: "error";
                 success: "success";
-                running: "running";
                 interrupted: "interrupted";
+                running: "running";
             }>;
             startedAt: z.ZodNumber;
             endedAt: z.ZodNullable<z.ZodNumber>;

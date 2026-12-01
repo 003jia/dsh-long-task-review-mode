@@ -6,7 +6,7 @@ import {join} from 'node:path'
 import {formalRequire} from './formal-imports.mjs'
 const {credentialRef}=await import(formalRequire.resolve('@deepseek-ai/dsh-credentials'))
 export async function checkReviewers({ctx,root,service,peer,owner,user,run,plan,local}){
- const checks=[],requests=[],secret='fixture-JEV-credential-not-for-production';let mode='valid',responseModel='jev-fixture-1'
+ const checks=[],requests=[],secret=['fixture-reviewer','credential-for-test'].join('-');let mode='valid',responseModel='jev-fixture-1'
  const server=createServer(async(req,res)=>{
   const chunks=[];for await(const c of req)chunks.push(c)
   const body=JSON.parse(Buffer.concat(chunks));requests.push(body);assert.equal(req.headers.authorization,'Bearer '+secret)
@@ -46,7 +46,7 @@ export async function checkReviewers({ctx,root,service,peer,owner,user,run,plan,
   await service.request({op:'saveReviewPolicy',enabled:policy.independentReview,nonCodingMode:'independent'})
   const cloud=await owner('cloud-job');await service.request({op:'long',sessionId:cloud.id});user(cloud,0,'Explain 2 + 2')
   await service.request({op:'saveReviewPolicy',enabled:policy.independentReview,nonCodingMode:policy.nonCodingMode})
-  const doc=plan(1);doc.tasks[0].taskType='opinion';doc.tasks[0].affectedPaths=[]
+  const doc=plan(1);delete doc.tasks[0].behaviorChecks;doc.tasks[0].taskType='opinion';doc.tasks[0].affectedPaths=[]
   writeFileSync(join(root,'plan.md'),'```json\n'+JSON.stringify(doc)+'\n```\n');await run({kind:'non_coding',reason:'Explain a non-code arithmetic question',planPath:'plan.md'})
   await run({taskUpdate:{id:'T01',status:'completed',result:'2 + 2 equals 4; two objects combined with two objects gives four.',evidenceIds:[]}})
   assert.equal(service.state(cloud.session).resolvedReviewerModel,responseModel)

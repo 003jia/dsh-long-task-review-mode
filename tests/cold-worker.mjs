@@ -1,3 +1,4 @@
+import {fileContentCheck,fixtureCheckServices} from './support/fixture-contract.mjs'
 /** Cross-process cold resume using released Loader/session/persistence, with inference scripted. */
 import {formalRequire,nativeExecutorPackages} from './formal-imports.mjs'
 import assert from 'node:assert/strict'
@@ -12,7 +13,7 @@ const load=async name=>{const m=await import(formalRequire.resolve('@deepseek-ai
 const [stage,root]=process.argv.slice(2),ctx=new Context();ctx.baseUrl=pathToFileURL(root+'/').href
 ctx.provide('profileContext',{home:join(root,'home'),dir:root,name:'fixture',cwd:root,patchPath:join(root,'cordis.patch.yml'),installAnchor:join(root,'package.json'),startedBundles:[],overlays:[]})
 let owner,n=0,evaluations=0
-const plan={format:'claude-loop-plan/v1',revision:1,goal:'Create two verified fixture files',scope:'Only fixture artifacts',tasks:[1,2].map(i=>({id:'T0'+i,title:'Artifact '+i,requirement:'Create the verified fixture artifact '+i,deliverables:['File artifact'+i+'.txt'],evidence:['Real execution receipt'],dependsOn:i===2?['T01']:[],affectedPaths:['artifact'+i+'.txt'],critical:true})),exceptions:{recoverable:'Repair current item',revisePlan:'Append reason and affected IDs',blocked:'Pause until resolved'},changes:[]}
+const plan={format:'claude-loop-plan/v1',revision:1,goal:'Create two verified fixture files',scope:'Only fixture artifacts',tasks:[1,2].map(i=>({id:'T0'+i,title:'Artifact '+i,requirement:'Create the verified fixture artifact '+i,deliverables:['File artifact'+i+'.txt'],evidence:['Real execution receipt'],dependsOn:i===2?['T01']:[],affectedPaths:['artifact'+i+'.txt'],behaviorChecks:fileContentCheck(root,'Create two fixture files','artifact'+i+'.txt','cold verified '+i),critical:true})),exceptions:{recoverable:'Repair current item',revisePlan:'Append reason and affected IDs',blocked:'Pause until resolved'},changes:[]}
 function readState(request){
  for(const message of [...request.messages].reverse())if(message.role==='tool')for(const block of message.content)if(block.type==='text'){try{const value=JSON.parse(block.text);if(value.receipts)return value}catch{}}
  throw Error('Missing actual loop_tasks response')
@@ -42,7 +43,7 @@ class Model extends LlmAdapter{
 try{
  await ctx.plugin(await load('cordis-plugin-loader')).await();ctx.loader.builtins.group=await load('cordis-plugin-group');ctx.loader.builtins.include=await load('cordis-plugin-include')
  const rows=['dsh-llm','dsh-session','dsh-session-projection','dsh-system-prompt','dsh-tools',...nativeExecutorPackages,'dsh-agent','dsh-agent-loop','dsh-typert-registry','dsh-config-editor','dsh-settings'].map((name,i)=>({id:'core-'+i,name:'@deepseek-ai/'+name,...name==='dsh-agent-loop'?{config:{agents:[]}}:{}}))
- rows.push({id:'persistence',name:'@deepseek-ai/dsh-session-persistence-jsonl',config:{root:join(root,'sessions'),compression:'none'}},{id:'fs',name:'@deepseek-ai/dsh-fs-local',config:{cwd:root}},{id:'long-task',name:process.env.DSH_LONG_TASK_TEST_HOST??resolve(import.meta.dirname,'../lib/index.js'),config:{loop:{maxToolTurns:0}}})
+ rows.push(...fixtureCheckServices(ctx,root,['verify-artifact1.txt.test.mjs','verify-artifact2.txt.test.mjs']),{id:'persistence',name:'@deepseek-ai/dsh-session-persistence-jsonl',config:{root:join(root,'sessions'),compression:'none'}},{id:'fs',name:'@deepseek-ai/dsh-fs-local',config:{cwd:root}},{id:'long-task',name:process.env.DSH_LONG_TASK_TEST_HOST??resolve(import.meta.dirname,'../lib/index.js'),config:{loop:{maxToolTurns:0}}})
  writeFileSync(join(root,'cordis.yml'),JSON.stringify(rows));await ctx.loader.create({name:'cordis:include',config:{path:'./cordis.yml'}});await ctx.loader.await();assert.ok(ctx.longTasks)
  ctx.llm.registerAdapter(['fixture'],new Model())
  ctx.layaController.status=()=>({phase:'ready',error:null})

@@ -127,6 +127,8 @@ export function Mode({ sessionId, useProjection, useSessionStatus, act, open, t 
       elapsed: t('reportElapsed'),
       toolCalls: t('reportTools'),
       tokens: t('reportTokens'),
+      cost: t('reportCost'),
+      testGuard: t('reportTestGuard'),
       assessments: t('reportAssessments'),
       acceptedHeading: t('reportAccepted'),
       none: t('reportNone'),
@@ -264,7 +266,7 @@ export function Mode({ sessionId, useProjection, useSessionStatus, act, open, t 
 
   return (
     <div className={css.mode} data-long-task-header={job.phase}>
-      <div className={css.splitCapsule}>
+      <div className={css.splitCapsule} data-tone={dot}>
         <button
           type="button"
           className={css.capsuleMain}
@@ -273,7 +275,13 @@ export function Mode({ sessionId, useProjection, useSessionStatus, act, open, t 
           title={job.reason || t('open')}
           onClick={open}
         >
-          <StateDot state={dot} size={dot === 'ongoing' ? 12 : 8} />
+          <span className={css.loopGlyph} data-spinning={dot === 'ongoing' || undefined} aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M13.2 8a5.2 5.2 0 0 1-8.9 3.65M2.8 8a5.2 5.2 0 0 1 8.9-3.65" />
+              <path d="M12.2 2.4v2.3H9.9M3.8 13.6v-2.3h2.3" />
+            </svg>
+          </span>
+          <StateDot state={dot} size={dot === 'ongoing' ? 10 : 8} />
           <span className={css.capsuleText}>{t('long')} · {statusText}</span>
           {totalTasks > 0 && <span className={css.capsuleCount}>{passedTasks}/{totalTasks}</span>}
         </button>

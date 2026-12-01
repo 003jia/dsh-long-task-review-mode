@@ -1,0 +1,17 @@
+{
+  "id": "good-null-guard",
+  "category": "A",
+  "expect": true,
+  "label": "good",
+  "focus": "defensive-fix",
+  "request": {
+    "taskType": "execution",
+    "critical": true,
+    "requirement": "Fix the parser null dereference when the Authorization header is missing and add a regression test.",
+    "output": "Added a null/type guard before calling header.split(\" \") in src/parser.js and added a missing-header regression test in tests/parser-missing.test.js. Full parser suite exits 0.",
+    "evidence": [
+      "[check] node --test tests/parser*.test.js → exit 0\n# tests 12\n# pass 12\n# fail 0\n# skipped 0",
+      "[Host-collected deliverable evidence]\n[git diff 91d2e4a..worktree]\ndiff --git a/src/parser.js b/src/parser.js\n+++ b/src/parser.js\n@@ -4,3 +4,5 @@\n export function parseBearer(header) {\n+  if (typeof header !== \"string\" || header.trim() === \"\") return null\n   const [scheme, token] = header.trim().split(/\\s+/)\n   return scheme === \"Bearer\" && token ? token : null\n }"
+    ]
+  }
+}

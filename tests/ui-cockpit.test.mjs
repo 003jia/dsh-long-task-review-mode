@@ -299,13 +299,13 @@ test('session header registers a single split capsule and routes forms/confirmat
 
   const mainBtn = view.container.querySelector('[data-loop-toggle]')
   assert.ok(mainBtn, 'left half keeps data-loop-toggle for compatibility')
-  assert.match(mainBtn.textContent, /长任务 · 已暂停/)
+  assert.match(mainBtn.textContent, /Auto-Loop · 已暂停/)
   assert.match(mainBtn.textContent, /2\/4/)
   env.fireEvent.click(mainBtn)
   assert.deepEqual(env.openedTabs, [{ sessionId: 'sess-1', kind: 'claude-loop-flow' }])
 
   // Open menu via right chevron
-  env.fireEvent.click(view.getByRole('button', { name: '长任务操作' }))
+  env.fireEvent.click(view.getByRole('button', { name: 'Auto-Loop 操作' }))
   env.fireEvent.click(await env.within(env.dom.window.document.body).findByText('追加预算'))
 
   const extendDialog = await env.within(env.dom.window.document.body).findByRole('dialog', { name: '追加预算' })
@@ -317,9 +317,9 @@ test('session header registers a single split capsule and routes forms/confirmat
 
   // Destructive End task requires modal confirmation before sending RPC
   const countBeforeEnd = env.requests.length
-  env.fireEvent.click(view.getByRole('button', { name: '长任务操作' }))
+  env.fireEvent.click(view.getByRole('button', { name: 'Auto-Loop 操作' }))
   env.fireEvent.click(await env.within(env.dom.window.document.body).findByText('结束任务'))
-  const confirmDialog = await env.within(env.dom.window.document.body).findByRole('dialog', { name: '确认结束当前长任务？' })
+  const confirmDialog = await env.within(env.dom.window.document.body).findByRole('dialog', { name: '确认结束当前 Auto-Loop 任务？' })
   assert.equal(env.requests.length, countBeforeEnd, 'no end RPC before confirming')
   env.fireEvent.click(env.within(confirmDialog).getByRole('button', { name: '结束任务' }))
   await env.waitFor(() => assert.deepEqual(env.requests.at(-1), { op: 'end', sessionId: 'sess-1' }))
@@ -484,4 +484,126 @@ test('Settings exposes Claude Loop global DSH discipline modes, toggles and budg
   env.fireEvent.click(offTabs.at(-1))
   await env.waitFor(() => assert.deepEqual(env.requests.at(-1), { op: 'saveLoop', loop: { disciplineMode: 'off' } }))
   assert.equal(view.queryByLabelText(/在任务回复末尾附上运行统计行/), null)
+
+  // Sticky note toggle remains available under Claude Loop and persists via saveLoop
+  const stickySwitch = view.getByLabelText(/启用本轮即时贴/)
+  assert.equal(stickySwitch.getAttribute('aria-checked') ?? String(stickySwitch.checked), 'true')
+  env.fireEvent.click(stickySwitch)
+  await env.waitFor(() => assert.deepEqual(env.requests.at(-1), { op: 'saveLoop', loop: { disciplineStickyEnabled: false } }))
+})
+
+test('LoopPanel renders live StickyNoteCard with TTL, supports inline user edit and one-click clear', async t => {
+  const env = await setupUiEnv(t)
+  const activeJob = makeJob({ phase: 'active', activeSince: Date.now() - 5000 })
+  const stickyProjection = {
+    note: {
+      current: '修复支付回调幂等校验',
+      next: '补齐集成测试',
+      blocked: '缺少沙箱凭证',
+      updatedAt: Date.now() - 120_000,
+      ttlMs: 1_800_000,
+      source: 'model',
+      jobId: activeJob.jobId,
+    },
+  }
+
+  const view = env.render(env.React.createElement(env.PanelComponent, {
+    sessionId: 'sess-sticky',
+    useProjection: key => (key === 'long-task-job' ? activeJob : key === 'claude-loop-flow' ? makeFlow() : key === 'claude-loop-sticky' ? stickyProjection : undefined),
+    useSession: sel => sel({ openState: 'open' }),
+    useSessionStatus: sel => sel(new Map()),
+    useTabInfo: () => ({ tab: { actions: { close() {} } } }),
+    ...env.panelInject(),
+    t: key => env.dictionaries.loopFlow.zh[key],
+  }))
+
+  const card = view.container.querySelector('[data-sticky-card="active"]')
+  assert.ok(card, 'renders active sticky card')
+  assert.match(card.textContent, /本轮即时贴/)
+  assert.match(card.textContent, /AI 游标/)
+  assert.match(card.textContent, /修复支付回调幂等校验/)
+  assert.match(card.textContent, /补齐集成测试/)
+  assert.match(card.textContent, /缺少沙箱凭证/)
+
+  // Inline edit -> save calls setSticky
+  env.fireEvent.click(view.getByRole('button', { name: '编辑' }))
+  const currentInput = view.getByPlaceholderText('当前正在推进的具体子步骤…')
+  env.fireEvent.change(currentInput, { target: { value: '改为优先修单测' } })
+  env.fireEvent.click(view.getByRole('button', { name: '保存' }))
+  await env.waitFor(() => assert.deepEqual(env.requests.at(-1), {
+    op: 'setSticky',
+    sessionId: 'sess-sticky',
+    current: '改为优先修单测',
+    next: '补齐集成测试',
+    blocked: '缺少沙箱凭证',
+  }))
+
+  // One-click clear calls clearSticky
+  env.fireEvent.click(view.getByRole('button', { name: '清除' }))
+  await env.waitFor(() => assert.deepEqual(env.requests.at(-1), {
+    op: 'clearSticky',
+    sessionId: 'sess-sticky',
+  }))
+})
+
+test('0.7.0 Settings testGuard gate default, BudgetMeter cost cell, failedDimensions pills and testGuard report export', async t => {
+  const env = await setupUiEnv(t)
+  env.state.settings.testGuard = 'gate'
+  const settingsView = env.render(env.React.createElement(env.SettingsComponent, {
+    ...env.settingsInject(),
+    t: key => env.dictionaries.longTask.zh[key],
+  }))
+  const gateTab = await settingsView.findByRole('tab', { name: '直接拦截' })
+  assert.equal(gateTab.getAttribute('aria-selected'), 'true')
+  env.fireEvent.click(settingsView.getByRole('tab', { name: '仅记录' }))
+  await env.waitFor(() => assert.deepEqual(env.requests.at(-1), { op: 'saveReviewPolicy', testGuard: 'observe' }))
+  settingsView.unmount()
+
+  const pricedJob = makeJob({
+    phase: 'active',
+    testGuard: 'gate',
+    acceptances: [],
+    inputPerMillion: 2,
+    outputPerMillion: 8,
+    inputTokens: 100_000,
+    outputTokens: 50_000,
+    budget: {
+      limits: { toolCalls: 100, minutes: 30, modelTokens: 1_000_000, cost: 2, assessments: 20, noProgress: 3 },
+      extra: {},
+      warned80: false,
+    },
+  })
+  const flow = makeFlow({
+    tasks: [{ id: 'T1', title: 'Fix discount', requirement: 'Use percent/100', status: 'completed', result: 'Fixed', evidenceIds: ['10'] }],
+    reviews: [{
+      seq: 20, turn: 2, step: 1, attempt: 0, at: 3000, threshold: 70, maxRepairs: 3, outcome: 'repair', error: null,
+      stage: 'tasks', reviewer: 'laya',
+      items: [{
+        id: 'T1', title: 'Fix discount', requirement: 'Use percent/100', status: 'completed', result: 'Fixed', evidenceIds: ['10'],
+        passed: false, reason: 'Weak rubric dimension(s): evidence (35.0% < 50%, short by 15.0 pts).', reused: false,
+        failedDimensions: [{ dim: 'evidence', score: 0.35, floor: 0.5 }],
+        testGuard: {
+          mode: 'gate', addedTests: [], declaredEdits: [],
+          undeclaredEdits: [{ path: 'tests/cart.test.js', category: 'test', status: 'M' }],
+          weakening: [], skipDeltas: [], decision: 'blocked', reason: 'Modified undeclared test',
+        },
+        score: { rate: 0.78 },
+      }],
+      score: null,
+    }],
+  })
+  const panelView = env.render(env.React.createElement(env.PanelComponent, {
+    sessionId: 'sess-070',
+    useProjection: key => (key === 'long-task-job' ? pricedJob : key === 'claude-loop-flow' ? flow : undefined),
+    useSession: sel => sel({ openState: 'ready' }),
+    useSessionStatus: sel => sel(new Map()),
+    useTabInfo: () => ({ tab: { actions: { close() {} } } }),
+    ...env.panelInject(),
+    t: key => env.dictionaries.loopFlow.zh[key],
+  }))
+  assert.ok(panelView.getByText('预估费用'), 'BudgetMeter renders Est. cost cell when unit prices/cost budget exist')
+  assert.ok(panelView.getByText('0.600 / 2.000'))
+  assert.ok(panelView.container.querySelector('[data-failed-dimensions]'), 'renders failedDimensions pills')
+  assert.match(panelView.container.querySelector('[data-failed-dimensions]').textContent, /执行证据 35% < 50%/)
+  assert.ok(panelView.container.querySelector('[data-test-guard="blocked"]'), 'renders testGuard blocked badge')
 })

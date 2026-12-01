@@ -1,3 +1,4 @@
+import {fileContentCheck} from './support/fixture-contract.mjs'
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -12,7 +13,7 @@ export async function verifyImplementationHandoff({ctx, root, create, run, call,
   const userPlan = join(root, 'SmartFav-main/docs/plans/2026-11-28-development-plan.md')
   mkdirSync(dirname(userPlan), {recursive:true})
   writeFileSync(userPlan, '# 开发计划\nM1：为原收藏夹添加只读保护。\n')
-  const old = {...doc, goal:'分析 SmartFav 工程并输出整体结构构造', scope:'只读分析，不修改源码、配置、版本号或文档，不打包、不发布。'}
+  const old = {...doc, tasks:doc.tasks.map(task=>({...task,behaviorChecks:fileContentCheck(root,'分析','fixture.js','export const result = 42\n')})), goal:'分析 SmartFav 工程并输出整体结构构造', scope:'只读分析，不修改源码、配置、版本号或文档，不打包、不发布。'}
   const badRevision = markdown({...old, revision:2, changes:['转入下一轮']})
   const analysis = await run(agent, '分析一下当前项目，并给我输出架构图、功能图', [
     call('loop_tasks', {kind:'coding', reason:'只读分析项目架构'}),
@@ -33,7 +34,7 @@ export async function verifyImplementationHandoff({ctx, root, create, run, call,
   const artifact = 'SmartFav-main/library-write-policy.js'
   const source = 'export const canWriteBookmark = owned => owned === true\n'
   const implementation = {...doc, goal:'建立 Git 基线并按开发计划执行 M1', scope:'实现原收藏夹只读保护',
-    tasks:[{...doc.tasks[0], title:'实现 M1 写入策略', requirement:'交付并检查写入策略。', deliverables:[artifact], affectedPaths:[artifact]}]}
+    tasks:[{...doc.tasks[0], title:'实现 M1 写入策略', behaviorChecks:fileContentCheck(root,'按照这个开发计划执行',artifact,source), requirement:'交付并检查写入策略。', deliverables:[artifact], affectedPaths:[artifact]}]}
   let planPath, implementationId
   const result = await run(agent, request, [
     req=>feedbackCall(req,'new','现有任务交付架构分析，用户要求开始交付 M1 实现。','coding'),

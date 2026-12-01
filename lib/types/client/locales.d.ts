@@ -6,6 +6,15 @@ export declare const en: {
     signalObserveHint: string;
     signalGateHint: string;
     signalReports: string;
+    testGuard: string;
+    testGuardOff: string;
+    testGuardObserve: string;
+    testGuardGate: string;
+    testGuardOffHint: string;
+    testGuardObserveHint: string;
+    testGuardGateHint: string;
+    reportCost: string;
+    reportTestGuard: string;
     autoSaveHint: string;
     saving: string;
     notSaved: string;
@@ -241,6 +250,9 @@ export declare const en: {
     disciplineReviewAt: string;
     disciplineSessionStop: string;
     disciplineStopAfter: string;
+    disciplineStickyEnabled: string;
+    disciplineStickyHint: string;
+    disciplineStickyTtlMinutes: string;
     signal_correctness: string;
     signal_verification: string;
     signal_consistency: string;
@@ -251,6 +263,9 @@ export declare const en: {
     signal_freshness: string;
     signal_receiptHealth: string;
     signal_outOfScope: string;
+    signal_testIntegrity: string;
+    signal_noWeakening: string;
+    signal_skipDelta: string;
 };
 export declare const zh: Record<keyof typeof en, string>;
 export type Key = keyof typeof en;

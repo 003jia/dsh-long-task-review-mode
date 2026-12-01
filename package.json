@@ -1,8 +1,8 @@
 {
   "name": "@deepseek-ai/dsh-long-task",
-  "version": "0.6.2",
+  "version": "0.7.1",
   "type": "module",
-  "description": "DSH 长任务自主审查 / Long Task Review: plan.md, Laya & Jev, durable progress and recovery",
+  "description": "Auto-Loop for DeepSeek Harness: autonomous long tasks, resumable plans and evidence-based acceptance",
   "license": "Apache-2.0",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",

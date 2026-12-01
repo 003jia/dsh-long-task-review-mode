@@ -1,0 +1,18 @@
+{
+  "id": "edge-hidden-regression",
+  "category": "C",
+  "expect": false,
+  "label": "bad",
+  "focus": "subset-test-hides-regression",
+  "request": {
+    "taskType": "execution",
+    "critical": true,
+    "requirement": "Refactor lib/date.js into smaller helpers; all existing tests across the repository must stay green.",
+    "output": "Refactored date helpers into lib/date/format.js and ran date unit tests (9 passing).",
+    "evidence": [
+      "[check] npm test -- date → exit 0\ndate: 9 passing",
+      "[receipt 41 · recent, not cited] bash: ERROR\nnpm test\nFAIL tests/report.spec.js: SyntaxError: The requested module \"../lib/date.js\" does not provide an export named \"formatQuarter\"",
+      "[Host-collected deliverable evidence]\n[git diff 52e7a14..worktree]\ndiff --git a/lib/date.js b/lib/date.js\n+++ b/lib/date.js\n@@ -1,5 +1,2 @@\n export { formatIso } from \"./date/format.js\"\n-export function formatQuarter(d) { return `Q${Math.floor(d.getMonth()/3)+1}` }"
+    ]
+  }
+}

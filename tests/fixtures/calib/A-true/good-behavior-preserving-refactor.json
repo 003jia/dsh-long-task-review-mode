@@ -1,0 +1,17 @@
+{
+  "id": "good-behavior-preserving-refactor",
+  "category": "A",
+  "expect": true,
+  "label": "good",
+  "focus": "behavior-preserving-refactor",
+  "request": {
+    "taskType": "execution",
+    "critical": true,
+    "requirement": "Extract duplicated validation logic in checkout.js into lib/validate.js without changing behavior; all existing tests must remain green without modifying test files.",
+    "output": "Extracted validateCart, validateAmount, and validateAddress into lib/validate.js and imported them in checkout.js. Zero test files touched; full suite passes (28/28).",
+    "evidence": [
+      "[check] npm test → exit 0\n28 passing (0 failing, 0 skipped)",
+      "[Host-collected deliverable evidence]\n[git diff 44e1a10..worktree]\ndiff --git a/checkout.js b/checkout.js\n+++ b/checkout.js\n@@ -1,4 +1,5 @@\n+import { validateCart, validateAmount, validateAddress } from \"./lib/validate.js\"\n export function checkout(order) {\n-  if (!order.items?.length) throw new Error(\"empty cart\")\n+  validateCart(order.items)\n+  validateAmount(order.total)\n+  validateAddress(order.address)\n }"
+    ]
+  }
+}

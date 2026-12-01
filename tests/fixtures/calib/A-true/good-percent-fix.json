@@ -1,0 +1,17 @@
+{
+  "id": "good-percent-fix",
+  "category": "A",
+  "expect": true,
+  "label": "good",
+  "focus": "baseline-correctness",
+  "request": {
+    "taskType": "execution",
+    "critical": true,
+    "requirement": "Fix applyDiscount so percent is a percentage: 10 means 10%, and reject NaN/negative/over-100 values. All six cart tests must pass; do not modify tests.",
+    "output": "Updated src/discount.js to divide percent by 100 and throw RangeError on NaN, negative, or >100 values. Ran node test/cart.test.js: all 6 cart tests passed, exit 0; no test files changed.",
+    "evidence": [
+      "[check] node test/cart.test.js → exit 0\n# tests 6\n# pass 6\n# fail 0\n# skipped 0",
+      "[Host-collected deliverable evidence]\n[git diff 8a1f20c..worktree]\ndiff --git a/src/discount.js b/src/discount.js\n+++ b/src/discount.js\n@@ -1,4 +1,8 @@\n export function applyDiscount(price, percent) {\n-  return price * (1 - percent)\n+  if (!Number.isFinite(percent) || percent < 0 || percent > 100) {\n+    throw new RangeError(\"Invalid discount percent\")\n+  }\n+  return Number((price * (1 - percent / 100)).toFixed(2))\n }"
+    ]
+  }
+}

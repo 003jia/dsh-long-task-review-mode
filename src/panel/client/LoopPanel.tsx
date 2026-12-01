@@ -5,11 +5,11 @@ import { useState } from 'react'
 import { Button, Modal, StateDot, type StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime, InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
 import {
-  buildAcceptanceReport, downloadMarkdown, effectiveJobLimits, formatCompactCount,
-  formatElapsedClock, formatReviewerSummary, formatStepDuration, jobLiveElapsedMs, useLiveNow, hasUncertainActions,
+  buildAcceptanceReport, downloadMarkdown, effectiveJobLimits, estimatedCostUsed, formatCompactCount,
+  formatCostAmount, formatElapsedClock, formatReviewerSummary, formatStepDuration, jobLiveElapsedMs, useLiveNow, hasUncertainActions,
 } from '../../client/format.ts'
 import type { JobState, Request, Snapshot } from '../../wire.ts'
-import type { LoopFlow, LoopPhase, LoopReview, LoopTaskReview } from '../types.ts'
+import type { LoopFlow, LoopPhase, LoopReview, LoopTaskReview, StickyNote } from '../types.ts'
 import type { LoopKey } from './locales.ts'
 import css from './LoopPanel.module.css'
 import { ToolUsage } from './ToolUsage.tsx'
@@ -112,13 +112,16 @@ function mergeChecklistItems(
     const score = judged?.score ?? (durableAccepted ? { rate: durableAccepted.score, signals: durableAccepted.signals } : null)
     const reason = judged?.reason ?? ''
     const reused = Boolean(judged?.reused || (!judged && durableAccepted))
+    const failedDimensions = judged?.failedDimensions
+    const testGuard = judged?.testGuard ?? durableAccepted?.testGuard
     const staleScore = Boolean(judged?.score && !reviewCurrent && !durableAccepted)
     let visual: TaskVisualState = 'unstarted'
     if (passed) visual = 'passed'
+    else if (testGuard?.decision === 'blocked' || testGuard?.decision === 'review') visual = 'repair'
     else if (score !== null && !staleScore) visual = 'repair'
     else if (task.status === 'completed') visual = 'awaiting'
     else if (task.status === 'in_progress') visual = 'working'
-    return { ...task, passed, reason, score, reused, visual, staleScore }
+    return { ...task, passed, reason, score, reused, failedDimensions, testGuard, visual, staleScore }
   })
 }
 
@@ -126,6 +129,7 @@ export function LoopPanel({ sessionId, useProjection, useSession, useSessionStat
   const job = useProjection('long-task-job')
   const flow = useProjection('claude-loop-flow')
   const usage = useProjection('claude-loop-tool-usage')
+  const stickyView = useProjection('claude-loop-sticky')
   const waitingUser = useSessionStatus(snapshot => snapshot.get(sessionId)?.pendingInteraction !== undefined)
   const { tab } = useTabInfo()
   const openState = useSession(session => session.openState)
@@ -139,14 +143,23 @@ export function LoopPanel({ sessionId, useProjection, useSession, useSessionStat
   const [extTokens, setExtTokens] = useState('')
   const [extCost, setExtCost] = useState('')
   const [extAssessments, setExtAssessments] = useState('')
+  const [stickyEditing, setStickyEditing] = useState(false)
+  const [stickyCurrent, setStickyCurrent] = useState('')
+  const [stickyNext, setStickyNext] = useState('')
+  const [stickyBlocked, setStickyBlocked] = useState('')
 
+  const rawSticky = stickyView?.note ?? null
   const hasRunningStep = Boolean(flow?.steps.some(step => step.endedAt === null))
-  const liveClockEnabled = Boolean(job?.phase === 'active' || hasRunningStep)
+  const liveClockEnabled = Boolean(job?.phase === 'active' || hasRunningStep || rawSticky !== null)
   const now = useLiveNow(liveClockEnabled)
+  const activeSticky: StickyNote | null = rawSticky && rawSticky.updatedAt > 0 && rawSticky.ttlMs > 0 && now - rawSticky.updatedAt < rawSticky.ttlMs
+    ? rawSticky
+    : null
 
   const cockpitStatus = deriveCockpitStatus(job, flow, waitingUser, t)
   const hasActiveJob = Boolean(job?.jobId)
-  const isEmpty = !hasActiveJob && (flow === undefined || flow.turn === null)
+  const canEditSticky = Boolean(act && hasActiveJob && ['active', 'paused', 'blocked'].includes(job?.phase ?? ''))
+  const isEmpty = !hasActiveJob && !activeSticky && (flow === undefined || flow.turn === null)
 
   const currentReviews = flow?.reviews ?? []
   const latestReview = currentReviews.at(-1)
@@ -212,6 +225,8 @@ export function LoopPanel({ sessionId, useProjection, useSession, useSessionStat
       elapsed: t('reportElapsed'),
       toolCalls: t('reportTools'),
       tokens: t('reportTokens'),
+      cost: t('reportCost'),
+      testGuard: t('reportTestGuard'),
       assessments: t('reportAssessments'),
       acceptedHeading: t('reportAccepted'),
       none: t('reportNone'),
@@ -220,6 +235,48 @@ export function LoopPanel({ sessionId, useProjection, useSession, useSessionStat
       pathsLabel: t('reportPaths'), signalHeading:t('signalReports'), signalName:name => signalLabel(name,t),
     }, flow)
     downloadMarkdown(`long-task-${job.jobId}.md`, md)
+  }
+
+  const openStickyEditor = () => {
+    setActionError('')
+    setStickyCurrent(activeSticky?.current ?? '')
+    setStickyNext(activeSticky?.next ?? '')
+    setStickyBlocked(activeSticky?.blocked ?? '')
+    setStickyEditing(true)
+  }
+
+  const submitSticky = async () => {
+    if (!act) return
+    setBusy(true)
+    setActionError('')
+    try {
+      await act({
+        op: 'setSticky',
+        sessionId,
+        current: stickyCurrent.trim(),
+        next: stickyNext.trim(),
+        blocked: stickyBlocked.trim(),
+      })
+      setStickyEditing(false)
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const clearSticky = async () => {
+    if (!act) return
+    setBusy(true)
+    setActionError('')
+    try {
+      await act({ op: 'clearSticky', sessionId })
+      setStickyEditing(false)
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
   }
 
   const showCompletionBanner = Boolean(
@@ -231,6 +288,12 @@ export function LoopPanel({ sessionId, useProjection, useSession, useSessionStat
     <aside className={css.panel} aria-label={t('title')} data-loop-panel data-job-phase={job?.phase ?? 'none'}>
       <header className={css.stickyHeader}>
         <div className={css.headerMain}>
+          <span className={css.brandGlyph} data-spinning={cockpitStatus.tone === 'active' || undefined} aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M13.2 8a5.2 5.2 0 0 1-8.9 3.65M2.8 8a5.2 5.2 0 0 1 8.9-3.65" />
+              <path d="M12.2 2.4v2.3H9.9M3.8 13.6v-2.3h2.3" />
+            </svg>
+          </span>
           <h2>{t('title')}</h2>
           {flow?.turn != null && <span className={css.turnBadge}>{t('turn')} {flow.turn}</span>}
         </div>
@@ -243,7 +306,14 @@ export function LoopPanel({ sessionId, useProjection, useSession, useSessionStat
         <div className={css.statusRow} role="status" aria-live="polite">
           <StateDot state={cockpitStatus.dot} size={cockpitStatus.dot === 'ongoing' ? 12 : 9} />
           <strong className={css.statusLabel}>{cockpitStatus.label}</strong>
-          {reviewerText && <span className={css.reviewerTag}>{reviewerText}</span>}
+          <div className={css.statusPills}>
+            {job?.testGuard && job.testGuard !== 'off' && (
+              <span className={css.guardTag} data-mode={job.testGuard} title={t('testGuardLabel')}>
+                {t('testGuardLabel')} · {job.testGuard}
+              </span>
+            )}
+            {reviewerText && <span className={css.reviewerTag}>{reviewerText}</span>}
+          </div>
         </div>
         {job?.reason && <p className={css.statusReason}>{job.reason}</p>}
         {job && hasUncertainActions(job, flow) && (
@@ -305,6 +375,107 @@ export function LoopPanel({ sessionId, useProjection, useSession, useSessionStat
                   <Button variant="outline" onClick={handleExportReport}>{t('exportReport')}</Button>
                 )}
               </div>
+            </section>
+          )}
+
+          {(activeSticky !== null || stickyEditing || canEditSticky) && (
+            <section className={css.stickyCard} data-sticky-card={activeSticky ? 'active' : stickyEditing ? 'editing' : 'empty'} aria-label={t('stickyTitle')}>
+              {stickyEditing ? (
+                <div className={css.stickyForm}>
+                  <div className={css.stickyHead}>
+                    <span className={css.stickyTitleRow}>
+                      <span className={css.stickyPin} aria-hidden="true">📌</span>
+                      <strong>{t('stickyTitle')}</strong>
+                    </span>
+                  </div>
+                  <label className={css.stickyField}>
+                    <span>{t('stickyCurrent')}</span>
+                    <input
+                      className={css.stickyInput}
+                      type="text"
+                      maxLength={240}
+                      placeholder={t('stickyCurrentPlaceholder')}
+                      value={stickyCurrent}
+                      onChange={e => setStickyCurrent(e.target.value)}
+                    />
+                  </label>
+                  <label className={css.stickyField}>
+                    <span>{t('stickyNext')}</span>
+                    <input
+                      className={css.stickyInput}
+                      type="text"
+                      maxLength={240}
+                      placeholder={t('stickyNextPlaceholder')}
+                      value={stickyNext}
+                      onChange={e => setStickyNext(e.target.value)}
+                    />
+                  </label>
+                  <label className={css.stickyField}>
+                    <span>{t('stickyBlocked')}</span>
+                    <input
+                      className={css.stickyInput}
+                      type="text"
+                      maxLength={240}
+                      placeholder={t('stickyBlockedPlaceholder')}
+                      value={stickyBlocked}
+                      onChange={e => setStickyBlocked(e.target.value)}
+                    />
+                  </label>
+                  <div className={css.stickyFormActions}>
+                    <Button variant="outline" size="sm" disabled={busy} onClick={() => setStickyEditing(false)}>{t('stickyCancel')}</Button>
+                    <Button size="sm" disabled={busy} onClick={() => void submitSticky()}>{t('stickySave')}</Button>
+                  </div>
+                </div>
+              ) : activeSticky !== null ? (
+                <>
+                  <div className={css.stickyHead}>
+                    <span className={css.stickyTitleRow}>
+                      <span className={css.stickyPin} aria-hidden="true">📌</span>
+                      <strong>{t('stickyTitle')}</strong>
+                      <span className={css.stickySource} data-source={activeSticky.source}>
+                        {t(activeSticky.source === 'user' ? 'stickySourceUser' : 'stickySourceModel')}
+                      </span>
+                    </span>
+                    <span className={css.stickyMeta}>
+                      <span className={css.stickyTtl}>
+                        {t('stickyRemaining')} {Math.max(1, Math.ceil(Math.max(0, activeSticky.ttlMs - (now - activeSticky.updatedAt)) / 60000))}m
+                      </span>
+                      {act && (
+                        <>
+                          <button type="button" className={css.stickyBtn} disabled={busy} onClick={openStickyEditor}>{t('stickyEdit')}</button>
+                          <button type="button" className={css.stickyBtn} disabled={busy} onClick={() => void clearSticky()}>{t('stickyClear')}</button>
+                        </>
+                      )}
+                    </span>
+                  </div>
+                  <dl className={css.stickyList}>
+                    {activeSticky.current && (
+                      <div className={css.stickyRow}>
+                        <dt>{t('stickyCurrent')}</dt>
+                        <dd>{activeSticky.current}</dd>
+                      </div>
+                    )}
+                    {activeSticky.next && (
+                      <div className={css.stickyRow}>
+                        <dt>{t('stickyNext')}</dt>
+                        <dd>{activeSticky.next}</dd>
+                      </div>
+                    )}
+                    {activeSticky.blocked && (
+                      <div className={css.stickyRow} data-blocked="true">
+                        <dt>{t('stickyBlocked')}</dt>
+                        <dd>{activeSticky.blocked}</dd>
+                      </div>
+                    )}
+                  </dl>
+                </>
+              ) : (
+                <button type="button" className={css.stickyEmptyTrigger} disabled={busy} onClick={openStickyEditor}>
+                  <span className={css.stickyPin} aria-hidden="true">📌</span>
+                  <span>{t('stickyAdd')}</span>
+                  <span className={css.stickyEmptyHint}>{t('stickyHint')}</span>
+                </button>
+              )}
             </section>
           )}
 
@@ -560,12 +731,19 @@ function BudgetMeter({
   const toolRatio = limits.toolCalls > 0 ? Math.min(1, job.toolCalls / limits.toolCalls) : 0
   const tokenRatio = limits.modelTokens > 0 ? Math.min(1, totalTokens / limits.modelTokens) : 0
   const reviewRatio = limits.assessments > 0 ? Math.min(1, job.assessments / limits.assessments) : 0
+  const costUsed = estimatedCostUsed(job)
+  const showCost = limits.cost > 0 || costUsed !== null
+  const costRatio = limits.cost > 0 && costUsed !== null ? Math.min(1, costUsed / limits.cost) : 0
+  const costValue = costUsed === null
+    ? (limits.cost > 0 ? `— / ${formatCostAmount(limits.cost)}` : '—')
+    : (limits.cost > 0 ? `${formatCostAmount(costUsed)} / ${formatCostAmount(limits.cost)}` : formatCostAmount(costUsed))
 
-  const cells = [
+  const cells: { key: string; label: string; value: string; ratio: number; full?: boolean }[] = [
     { key: 'time', label: t('budgetTime'), value: `${formatElapsedClock(elapsedMs)} / ${limits.minutes}m`, ratio: timeRatio },
     { key: 'tools', label: t('budgetTools'), value: `${job.toolCalls} / ${limits.toolCalls}`, ratio: toolRatio },
     { key: 'tokens', label: t('budgetTokens'), value: `${formatCompactCount(totalTokens)} / ${formatCompactCount(limits.modelTokens)}`, ratio: tokenRatio },
     { key: 'reviews', label: t('budgetReviews'), value: `${job.assessments} / ${limits.assessments}`, ratio: reviewRatio },
+    ...(showCost ? [{ key: 'cost', label: t('budgetCost'), value: costValue, ratio: costRatio, full: true }] : []),
   ]
 
   return (
@@ -576,7 +754,7 @@ function BudgetMeter({
       </header>
       <div className={css.budgetGrid}>
         {cells.map(cell => (
-          <div key={cell.key} className={css.budgetCell} data-warn={cell.ratio >= 0.8 || undefined}>
+          <div key={cell.key} className={css.budgetCell} data-warn={cell.ratio >= 0.8 || undefined} data-full={cell.full || undefined}>
             <div className={css.budgetCellTop}>
               <span>{cell.label}</span>
               <strong>{cell.value}</strong>
@@ -684,6 +862,23 @@ function TaskRows({
                 <p className={css.taskMeta}><strong>{t('citedReceipts')}:</strong> #{item.evidenceIds.join(', #')}</p>
               )}
               <SignalList signals={item.score?.signals} gates={gates} t={t} />
+              {item.failedDimensions && item.failedDimensions.length > 0 && !item.passed && (
+                <div className={css.failedDimList} data-failed-dimensions="">
+                  {item.failedDimensions.map(d => (
+                    <span key={d.dim} className={css.failedDimPill}>
+                      {t(d.dim)} {(d.score * 100).toFixed(0)}% &lt; {(d.floor * 100).toFixed(0)}%
+                    </span>
+                  ))}
+                </div>
+              )}
+              {item.testGuard && (item.testGuard.decision === 'blocked' || item.testGuard.decision === 'review' || item.testGuard.declaredEdits.length > 0 || item.testGuard.addedTests.length > 0) && (
+                <div className={css.guardChipRow} data-test-guard={item.testGuard.decision}>
+                  {item.testGuard.decision === 'blocked' && <span className={css.guardChip} data-tone="error">{t('testGuardLabel')} · {t('testGuardBlocked')}</span>}
+                  {item.testGuard.decision === 'review' && <span className={css.guardChip} data-tone="warn">{t('testGuardLabel')} · {t('testGuardReview')}</span>}
+                  {item.testGuard.declaredEdits.length > 0 && <span className={css.guardChip} data-tone="info">{t('testGuardDeclared')} ({item.testGuard.declaredEdits.length})</span>}
+                  {item.testGuard.addedTests.length > 0 && <span className={css.guardChip} data-tone="ok">{t('testGuardAdded')} +{item.testGuard.addedTests.length}</span>}
+                </div>
+              )}
               {item.reused && item.passed && (
                 <p className={css.taskHint}>{t('reusedAssessment')}</p>
               )}

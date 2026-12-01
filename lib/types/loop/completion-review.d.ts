@@ -29,6 +29,7 @@ export interface ReviewState {
     feedback: FeedbackInput | null;
     discussing: boolean;
     revisionPending: boolean;
+    revisionFeedback: string;
     pendingRequirement: string;
     pendingContext: boolean;
     threshold: number;
@@ -51,8 +52,13 @@ export interface ReviewState {
     calls: Record<string, {
         name: string;
         paths: string[];
+        command?: string | undefined;
+        isEdit?: boolean | undefined;
     }>;
     receipts: Record<string, string>;
+    receiptCommands: Record<string, string>;
+    skipBaselines: Record<string, number>;
+    editedPaths: string[];
     dirtyPaths: string[];
     dirtyPathsIncomplete: boolean;
     tasks: LayaTaskItem[];
@@ -82,6 +88,8 @@ export declare class CompletionReviews extends Service {
     private readonly config;
     /** Commands approved for the current job; one confirmation covers every assessment of that command. */
     private readonly approvedChecks;
+    /** Baseline skipped/todo test counts observed for plan-declared checks in the current job. */
+    private readonly checkSkipBaselines;
     private handle?;
     static inject: string[];
     /** @param ctx - owning plugin context. @param config - validated loop configuration. */
@@ -141,6 +149,11 @@ export declare class CompletionReviews extends Service {
      */
     /** Shell/approval-backed runner; direct execution remains only when the composition has no shell service. */
     private checkRunner;
+    /** Current attestations for the named task, or every task for an overall verdict. */
+    private checkBehavior;
+    private behaviorGate;
+    /** A deterministic counterexample can reopen its task without inventing a tool receipt or model score. */
+    private holdBehavior;
     private runItemChecks;
     /** Receipts recorded after the cited ones, so later failures cannot hide behind an early pass. */
     private autoReceipts;

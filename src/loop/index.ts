@@ -38,6 +38,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { CompletionReviews } from './completion-review.ts'
 import { registerDeferredTools } from './deferred-tools.ts'
 import { registerDiscipline, type DisciplineMode, type DisciplineScope } from './discipline.ts'
+import { registerStickyNotes } from './sticky.ts'
 import { observeSubagentProviders } from '../subagent-providers.ts'
 import { registerStepUpdates } from './step-updates.ts'
 import { PLAN_PRESET } from '../mode-preset.ts'
@@ -104,6 +105,10 @@ export interface ClaudeLoopAlignmentConfig {
   disciplineSessionStop: Volatile<number>
   /** Allowed budget-denied steps before directly terminating the current turn; 0 disables termination. */
   disciplineStopAfter: Volatile<number>
+  /** Enable short-lived execution sticky notes (`sticky_note`) in Long Task runs and `#即时贴` turns. */
+  disciplineStickyEnabled: Volatile<boolean>
+  /** Sticky note TTL in minutes before auto-expiration. */
+  disciplineStickyTtlMinutes: Volatile<number>
   /** Enable Laya completion assessment for primary tasks. */
   layaReviewEnabled: Volatile<boolean>
   /** Legacy setting retained for profile compatibility; non-coding tasks always skip supervision. */
@@ -162,6 +167,8 @@ export interface ClaudeLoopAlignmentInput {
   disciplineReviewAt?: number
   disciplineSessionStop?: number
   disciplineStopAfter?: number
+  disciplineStickyEnabled?: boolean
+  disciplineStickyTtlMinutes?: number
   layaReviewEnabled?: boolean
   layaReviewCodeOnly?: boolean
   confirmPlan?: boolean
@@ -203,6 +210,8 @@ export const Config: z<ClaudeLoopAlignmentInput, ClaudeLoopAlignmentConfig> = z.
   disciplineReviewAt: z.number().step(1).min(0).max(100000).default(100).volatile(),
   disciplineSessionStop: z.number().step(1).min(0).max(100000).default(200).volatile(),
   disciplineStopAfter: z.number().step(1).min(0).max(20).default(2).volatile(),
+  disciplineStickyEnabled: z.boolean().default(true).volatile(),
+  disciplineStickyTtlMinutes: z.number().step(1).min(1).max(240).default(30).volatile(),
   layaReviewEnabled: z.boolean().default(false).volatile(),
   layaReviewCodeOnly: z.boolean().default(true).volatile(),
   confirmPlan: z.boolean().default(false).volatile(),
@@ -422,6 +431,8 @@ export async function apply(ctx: Context, config: ClaudeLoopAlignmentConfig): Pr
   const completionReviews = new CompletionReviews(ctx, config)
   registerStepUpdates(ctx)
   const discipline = registerDiscipline(ctx, config)
+  const sticky = await registerStickyNotes(ctx, config)
+  ctx.longTasks.attachSticky(sticky)
   /** Loop mechanisms apply everywhere or only inside an explicit long-task session. */
   const inScope = (agent: Agent | undefined): boolean => {
     // Loop mechanisms and their tools belong to primary sessions, not delegated children.

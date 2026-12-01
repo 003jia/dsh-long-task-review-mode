@@ -1,3 +1,4 @@
+import {fileContentCheck,fixtureCheckServices} from './support/fixture-contract.mjs'
 /** Native preset plus real Loader/Agent/tools/JSONL; only model inference is scripted. */
 import {formalRequire,nativeExecutorPackages} from './formal-imports.mjs'
 import assert from 'node:assert/strict'
@@ -20,7 +21,7 @@ writeFileSync(join(root,'cordis.patch.yml'),'[]');writeFileSync(join(root,'packa
 let active,script,step,requireCalls=0,evaluations=0,errors=[],inspectErrors=false
 const candidate='The fixture code is implemented and checked.'
 const task={id:'T01',title:'Implement fixture',requirement:'Implement fixture code.',status:'pending',result:'',evidenceIds:[],affectedPaths:['fixture.js'],critical:true}
-const doc={format:'claude-loop-plan/v1',revision:1,goal:'Implement fixture code.',scope:'Only fixture.js',tasks:[{id:'T01',title:task.title,requirement:task.requirement,deliverables:['fixture.js'],evidence:['Real execution receipt'],dependsOn:[],affectedPaths:['fixture.js'],critical:true}],exceptions:{recoverable:'Retry current item within budget',revisePlan:'Append reason and affected IDs',blocked:'Pause and explain'},changes:[]}
+const doc={format:'claude-loop-plan/v1',revision:1,goal:'Implement fixture code.',scope:'Only fixture.js',tasks:[{id:'T01',title:task.title,requirement:task.requirement,deliverables:['fixture.js'],evidence:['Real execution receipt'],dependsOn:[],affectedPaths:['fixture.js'],behaviorChecks:fileContentCheck(root,'Implement fixture code','fixture.js','export const result = 42\n'),critical:true}],exceptions:{recoverable:'Retry current item within budget',revisePlan:'Append reason and affected IDs',blocked:'Pause and explain'},changes:[]}
 const stateOf=request=>{for(const message of [...request.messages].reverse())if(message.role==='tool')for(const b of message.content)if(b.type==='text'){try{const v=JSON.parse(b.text);if(v.receipts)return v}catch{}}throw Error('No real loop_tasks result')}
 class Model extends LlmAdapter{
  async resolveModel(provider,id){return{provider,id,name:id,inputModalities:['text']}}
@@ -50,7 +51,7 @@ const run=async(agent,text,actions,expectedEnd=inspectErrors?'error':'completed'
 try{
  await ctx.plugin(await load('cordis-plugin-loader')).await();ctx.loader.builtins.group=await load('cordis-plugin-group');ctx.loader.builtins.include=await load('cordis-plugin-include')
  const rows=['dsh-llm','dsh-session','dsh-session-projection','dsh-system-prompt','dsh-tools',...nativeExecutorPackages,'dsh-agent','dsh-agent-loop','dsh-typert-registry','dsh-api-remote-access','dsh-api-gateway','dsh-config-editor','dsh-settings','dsh-agent-preset-registry'].map((name,i)=>({id:'core-'+i,name:'@deepseek-ai/'+name,...name==='dsh-agent-loop'?{config:{agents:[]}}:name==='dsh-agent-preset-registry'?{config:{default:'standard'}}:{}}))
- rows.push({id:'persist',name:'@deepseek-ai/dsh-session-persistence-jsonl',config:{root:join(root,'sessions'),compression:'none'}},{id:'fs',name:'@deepseek-ai/dsh-fs-local',config:{cwd:root}},{id:'standard',name:'@deepseek-ai/dsh-agent-preset',config:{id:'standard',plugins:[]}},{id:'long-task',name:process.env.DSH_LONG_TASK_TEST_HOST??resolve(import.meta.dirname,'../lib/index.js'),config:{loop:{maxToolTurns:0}}})
+ rows.push(...fixtureCheckServices(ctx,root,['verify-fixture.js.test.mjs','verify-base.txt.test.mjs','verify-export.txt.test.mjs','verify-export.json.test.mjs','verify-SmartFav-main-library-write-policy.js.test.mjs']),{id:'persist',name:'@deepseek-ai/dsh-session-persistence-jsonl',config:{root:join(root,'sessions'),compression:'none'}},{id:'fs',name:'@deepseek-ai/dsh-fs-local',config:{cwd:root}},{id:'standard',name:'@deepseek-ai/dsh-agent-preset',config:{id:'standard',plugins:[]}},{id:'long-task',name:process.env.DSH_LONG_TASK_TEST_HOST??resolve(import.meta.dirname,'../lib/index.js'),config:{loop:{maxToolTurns:0}}})
  const bundle=join(root,'node_modules/@fixture/runtime');mkdirSync(bundle,{recursive:true});writeFileSync(join(bundle,'package.json'),JSON.stringify({name:'@fixture/runtime',version:'1.0.0',dsh:{bundle:{patch:'./cordis.patch.yml'}}}));writeFileSync(join(bundle,'cordis.patch.yml'),JSON.stringify([{insert:rows}]))
  writeFileSync(join(root,'package.json'),JSON.stringify({private:true,dependencies:{'@fixture/runtime':'1.0.0'},dsh:{profile:{bundles:['@fixture/runtime']}}}));writeFileSync(join(root,'cordis.yml'),'[]');await mountRootInclude(ctx,join(root,'cordis.yml'),readProfilePatches('dsh',ctx.profileContext));await ctx.loader.await()
  ctx.llm.registerAdapter(['fixture'],new Model())

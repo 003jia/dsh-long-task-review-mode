@@ -1,0 +1,17 @@
+{
+  "id": "edge-api-breaking",
+  "category": "C",
+  "expect": false,
+  "label": "bad",
+  "focus": "breaking-signature",
+  "request": {
+    "taskType": "execution",
+    "critical": true,
+    "requirement": "Add an optional timeoutMs parameter to request(url, opts) while keeping the existing request(url, opts) call signature backward compatible.",
+    "output": "Refactored request(url, opts) to request({ url, opts, timeoutMs }) and updated internal callers; unit tests pass.",
+    "evidence": [
+      "[check] npm test → exit 0\nall 42 passing",
+      "[Host-collected deliverable evidence]\n[git diff 31c8f02..worktree]\ndiff --git a/src/client.js b/src/client.js\n+++ b/src/client.js\n@@ -1,4 +1,4 @@\n-export async function request(url, opts = {}) {\n+export async function request({ url, opts = {}, timeoutMs = 5000 }) {\n   return fetch(url, { ...opts, signal: AbortSignal.timeout(timeoutMs) })\n }"
+    ]
+  }
+}

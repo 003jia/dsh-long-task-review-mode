@@ -7,6 +7,7 @@ import { type Session } from '@deepseek-ai/dsh-session';
 import type { LayaCompletionRequest, LayaCompletionScore, LayaTaskAssessment } from './laya/types.ts';
 import type { Config } from './index.ts';
 import { type JobState, type JobDelta, type Snapshot, type Request, type Acceptance, type BudgetLimits } from './wire.ts';
+import type { StickyController } from './loop/sticky.ts';
 declare module '@deepseek-ai/dsh-session-projection' {
     interface SessionProjectionMap {
         'long-task-job': JobState;
@@ -29,6 +30,8 @@ export declare class LongTasks extends TypertRemoteService {
     private verifiedTurn;
     private readonly priorPending;
     private jobsHandle?;
+    private sticky?;
+    attachSticky(sticky: StickyController): void;
     private readonly manifestCaches;
     private manifestCache;
     private readonly lastWritten;

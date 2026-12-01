@@ -21,6 +21,13 @@ export declare function formatReviewerSummary(job: JobState, copy: {
     selfReview: string;
     subagentReviewer: string;
 }): string;
+/** Estimate actual cost spent from recorded tokens and configured/frozen per-million unit prices. */
+export declare function estimatedCostUsed(job: JobState, fallbackPrices?: {
+    inputPerMillion?: number;
+    outputPerMillion?: number;
+}): number | null;
+/** Format cost figures with appropriate precision (`0.0042`, `1.25`). */
+export declare function formatCostAmount(amount: number): string;
 export interface ReportLabels {
     heading: string;
     jobId: string;
@@ -30,6 +37,8 @@ export interface ReportLabels {
     elapsed: string;
     toolCalls: string;
     tokens: string;
+    cost?: string;
+    testGuard?: string;
     assessments: string;
     acceptedHeading: string;
     none: string;
@@ -40,6 +49,9 @@ export interface ReportLabels {
     signalName?: (name: string) => string;
 }
 /** Build a localized Markdown acceptance report for the current job. */
-export declare function buildAcceptanceReport(job: JobState, phaseText: string, reviewerText: string, now: number, labels: ReportLabels, flow?: LoopFlow): string;
+export declare function buildAcceptanceReport(job: JobState, phaseText: string, reviewerText: string, now: number, labels: ReportLabels, flow?: LoopFlow, fallbackPrices?: {
+    inputPerMillion?: number;
+    outputPerMillion?: number;
+}): string;
 /** Trigger a browser download for a generated UTF-8 Markdown file. */
 export declare function downloadMarkdown(filename: string, content: string): void;

@@ -1,6 +1,6 @@
 /** Primary-model task routing, sequential delivery, per-item review and final requirement assessment. */
 import { Context, Service } from '@deepseek-ai/cordis'
-import {receiptText, tail} from './output-excerpt.ts'
+import {excerpt, receiptText, tail} from './output-excerpt.ts'
 import {signalSchema, gateFailures, signalRepairHint} from '../reviewer-signals.ts'
 import {hostSignals} from './host-signals.ts'
 import {protocolKey, protocolText, PROTOCOL_REMINDER} from './protocol-notice.ts'
@@ -23,18 +23,31 @@ import { writtenSourcePaths } from './coding-scope.ts'
 import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
-import { boundPlanSchema, parsePlan, planHash, planTasks, revisedTasks, planTemplate, assertCodingPlan, planScopeHash } from './plan-file.ts'
+import { boundPlanSchema, parsePlan, planHash, planTasks, revisedTasks, planTemplate, behaviorPlanTemplate, assertCodingPlan, planScopeHash } from './plan-file.ts'
 import type { BoundPlan } from './plan-file.ts'
+import {behaviorCheckSchema, bindBehaviorContract, verifyBehaviorContract, behaviorCheckCommand} from './behavior-contract.ts'
+import {behaviorCheckDirectory, isBehaviorCheckDraftPath} from './behavior-draft.ts'
+import {behaviorOutput, behaviorResult} from './behavior-result.ts'
 import {hash} from '../artifacts.ts'
 import {runChecks,directCheckRunner,checkEnvironment,checkApprovalPlan,checkOutput,type CheckRunner} from './checks.ts'
 import {codeEvidence} from './evidence.ts'
-import { isPlanningProgram, isPlanPathArgument } from './planning-program.ts'
-import {digest,fingerprint,displayedItems,expandAffected,reopen,passes,DIMENSION_FLOOR,progressKey,slimItems,reviewEvidence} from './task-state.ts'
+import { isPlanningProgram, isPlanPathArgument, isPlanFilePath } from './planning-program.ts'
+import {digest,fingerprint,displayedItems,expandAffected,reopen,passes,DIMENSION_FLOOR,progressKey,slimItems,reviewEvidence,failedDimensions,formatFailedDimensionsHint} from './task-state.ts'
+import {evaluateTestGuard,normalizeCommandKey,parseTestSkipCounts,testGuardSummarySchema,type TestGuardSummary} from './test-guard.ts'
 import {inBorderlineBand,canArbitrate,arbitrationPassed,type Borderline} from './arbitration.ts'
-import {signalGatesSchema} from '../wire.ts'
+import {signalGatesSchema, type Acceptance} from '../wire.ts'
 
 type TaskKind = 'coding' | 'non_coding'
 type ReviewMode = 'laya' | 'self' | 'skip'
+interface BehaviorIssue {
+  taskId?: string
+  status: 'failed' | 'missing'
+  reason: string
+}
+interface BehaviorProof {
+  evidence: string[]
+  issue?: BehaviorIssue
+}
 interface PreviousWork {
   plan: BoundPlan | null
   reviewMode: 'laya' | 'self'
@@ -53,6 +66,7 @@ export interface ReviewState {
   feedback: FeedbackInput | null
   discussing: boolean
   revisionPending: boolean
+  revisionFeedback: string
   pendingRequirement:string
   pendingContext:boolean
   threshold: number
@@ -72,8 +86,11 @@ export interface ReviewState {
   output: string
   outputIncomplete: boolean
   outputSeq: SessionSeq | null
-  calls: Record<string, { name: string; paths: string[] }>
+  calls: Record<string, { name: string; paths: string[]; command?: string | undefined; isEdit?: boolean | undefined }>
   receipts: Record<string, string>
+  receiptCommands: Record<string, string>
+  skipBaselines: Record<string, number>
+  editedPaths: string[]
   dirtyPaths: string[]
   dirtyPathsIncomplete: boolean
   tasks: LayaTaskItem[]
@@ -101,7 +118,10 @@ const taskSchema = z.object({
   result: z.string().max(1200), evidenceIds: z.array(z.string().regex(/^\d+$/)).max(8),
   dependsOn: z.array(z.string()).max(40).default([]), affectedPaths: z.array(z.string().trim().min(1).max(4096)).max(32).default([]),
   critical: z.boolean().default(false), checks: z.array(z.string().trim().min(1).max(500)).max(8).default([]),
+  testEdits: z.array(z.object({ path: z.string().trim().min(1).max(4096), reason: z.string().trim().min(1).max(400) }).strict()).max(32).default([]),
+  behaviorChecks: z.array(behaviorCheckSchema).optional(), reviewOnlyReason: z.string().optional(),
 }).strict()
+const failedDimensionSchema = z.object({ dim: z.enum(['coverage', 'constraints', 'evidence']), score: z.number().min(0).max(1), floor: z.number().min(0).max(1) })
 const taskUpdateSchema = taskSchema.pick({ id: true, status: true, result: true, evidenceIds: true })
 const scoreSchema: z.ZodType<LayaCompletionScore> = z.object({
   rate: z.number().min(0).max(1), confidence: z.number().min(0).max(1).nullable(),
@@ -113,7 +133,8 @@ const scoreSchema: z.ZodType<LayaCompletionScore> = z.object({
   evidenceExcerpted: z.boolean().optional(), signals:z.array(signalSchema).optional(), signalElapsedMs:z.number().nonnegative().optional(),
 })
 const itemSchema: z.ZodType<LayaTaskAssessment> = taskSchema.extend({ fingerprint: z.string(), checksHash: z.string().optional(),
-  score: scoreSchema.nullable(), passed: z.boolean(), reason: z.string(), reused: z.boolean() })
+  score: scoreSchema.nullable(), passed: z.boolean(), reason: z.string(), reused: z.boolean(),
+  failedDimensions: z.array(failedDimensionSchema).optional(), testGuard: testGuardSummarySchema.optional() })
 const reviewSchema: z.ZodType<LayaCompletionReview> = z.object({
   sessionId: z.string().transform(value => value as SessionId), turn: z.number().int().nonnegative(),
   attempt: z.number().int().nonnegative(), at: z.number().nonnegative(),
@@ -128,6 +149,8 @@ const reviewSchema: z.ZodType<LayaCompletionReview> = z.object({
   repairAnalysis: z.string().nullable().optional(), progressKey: z.string().optional(), stalled: z.boolean().optional(),
   /** This row is a primary-model borderline arbitration, not an independent judgment. */
   arbitration: z.boolean().optional(),
+  failedDimensions: z.array(failedDimensionSchema).optional(),
+  testGuard: testGuardSummarySchema.optional(),
 })
 const planNotice = z.object({ turn: z.number().int(), tasks: z.array(taskSchema),
   plan: boundPlanSchema.nullable().optional(), planError: z.string().nullable().optional(),
@@ -143,6 +166,7 @@ const stateSchema: z.ZodType<ReviewState> = z.object({
   evidenceFormat:z.union([z.literal(1),z.literal(2)]).default(1), signalGates:signalGatesSchema.default({}),
   protocolKey:z.string().default(''), writes:z.record(z.string(),z.number().int().nonnegative()).default({}),
   feedback:feedbackInput.nullable().default(null), discussing:z.boolean().default(false), revisionPending:z.boolean().default(false),
+  revisionFeedback:z.string().default(''),
   jobId:z.string().nullable(),pendingRequirement:z.string().default(''),pendingContext:z.boolean().default(false),threshold:z.number(),
   plan: boundPlanSchema.nullable(), planError: z.string().nullable(),
   exception: z.object({ kind: z.enum(['recoverable', 'blocked']), taskId: z.string(), summary: z.string() }).nullable(),
@@ -156,8 +180,12 @@ const stateSchema: z.ZodType<ReviewState> = z.object({
   requirement: z.string(), requirementIncomplete: z.boolean(), output: z.string(), outputIncomplete: z.boolean(),
   requiresContextInterpretation: z.boolean(),
   outputSeq: z.number().int().nonnegative().transform(value => value as SessionSeq).nullable(),
-  calls: z.record(z.string(), z.object({ name: z.string(), paths: z.array(z.string()) })),
-  receipts: z.record(z.string(), z.string()), dirtyPaths: z.array(z.string()), dirtyPathsIncomplete: z.boolean(),
+  calls: z.record(z.string(), z.object({ name: z.string(), paths: z.array(z.string()), command: z.string().optional(), isEdit: z.boolean().optional() })),
+  receipts: z.record(z.string(), z.string()),
+  receiptCommands: z.record(z.string(), z.string()).default({}),
+  skipBaselines: z.record(z.string(), z.number().int().nonnegative()).default({}),
+  editedPaths: z.array(z.string()).default([]),
+  dirtyPaths: z.array(z.string()), dirtyPathsIncomplete: z.boolean(),
   tasks: z.array(taskSchema), taskRequirement: z.string(),
   assessments: z.record(z.string(), itemSchema), overallRepair: z.boolean(), repairAnalysis: z.string().nullable(),
   stalls: z.number().int().nonnegative(), lastRepairKey: z.string(), reviews: z.array(reviewSchema),
@@ -188,9 +216,9 @@ function textOf(content: readonly ContentBlock[]): string {
   return content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
 }
 function definition(config: ClaudeLoopAlignmentConfig): ProjectionDefinition<'claudeCompletionReview', ReviewState> {
-  const empty = (): ReviewState => ({ evidenceFormat:1, signalGates:{}, protocolKey:'', writes:{}, jobId:null,feedback:null,discussing:false,revisionPending:false,pendingRequirement:'',pendingContext:false,threshold:config.layaReviewThreshold.get(),turn: -1, repairs: 0, instructed: false, taskKind: null, reviewMode: null, routingReason: '', contextRequirement: '',
+  const empty = (): ReviewState => ({ evidenceFormat:1, signalGates:{}, protocolKey:'', writes:{}, jobId:null,feedback:null,discussing:false,revisionPending:false,revisionFeedback:'',pendingRequirement:'',pendingContext:false,threshold:config.layaReviewThreshold.get(),turn: -1, repairs: 0, instructed: false, taskKind: null, reviewMode: null, routingReason: '', contextRequirement: '',
     previousRequirement: '', previousRequirementIncomplete: false, previousWork: null, requirement: '', requirementIncomplete: false, requiresContextInterpretation: false,
-    output: '', outputIncomplete: false, outputSeq: null, calls: {}, receipts: {}, dirtyPaths: [], dirtyPathsIncomplete: false, tasks: [], taskRequirement: '',
+    output: '', outputIncomplete: false, outputSeq: null, calls: {}, receipts: {}, receiptCommands: {}, skipBaselines: {}, editedPaths: [], dirtyPaths: [], dirtyPathsIncomplete: false, tasks: [], taskRequirement: '',
     assessments: {}, overallRepair: false, repairAnalysis: null, stalls: 0, lastRepairKey: '', reviews: [], plan: null, planError: null, borderline: null, arbitrated: [], exception: null })
   return { key: 'claudeCompletionReview', stateVersion: 11, stateSchema, init: empty,
     apply(state, event) {
@@ -205,7 +233,7 @@ function definition(config: ClaudeLoopAlignmentConfig): ProjectionDefinition<'cl
           requirementIncomplete:state.requirementIncomplete || state.feedback.incomplete || requirement.length>config.layaReviewRequirementCharacters,
           requiresContextInterpretation:state.requiresContextInterpretation || state.feedback.context,
           contextRequirement:state.feedback.context ? '' : state.contextRequirement,
-          revisionPending:!!state.plan || state.tasks.length>0, overallRepair:false, borderline:null,
+          revisionPending:!!state.plan || state.tasks.length>0, revisionFeedback:state.feedback.incomplete ? '' : state.feedback.text, overallRepair:false, borderline:null,
           stalls:0, repairs:0, lastRepairKey:'', repairAnalysis:entry.decision.reason}
       }
       const record=readJobRecord(event)
@@ -264,6 +292,7 @@ function definition(config: ClaudeLoopAlignmentConfig): ProjectionDefinition<'cl
               reviewMode: plan.reviewMode ?? state.reviewMode ?? 'laya', routingReason: plan.routingReason ?? state.routingReason,
               tasks: plan.tasks, taskRequirement: requirement, assessments, receipts,
               revisionPending:plan.appliedFeedbackRevision ? false : state.revisionPending,
+              revisionFeedback:plan.appliedFeedbackRevision ? '' : state.revisionFeedback,
               dirtyPaths: plan.preserveDirty === true ? state.dirtyPaths : [],
               dirtyPathsIncomplete: plan.preserveDirty === true && state.dirtyPathsIncomplete,
               contextRequirement: plan.contextRequirement ?? state.contextRequirement,
@@ -319,8 +348,19 @@ function definition(config: ClaudeLoopAlignmentConfig): ProjectionDefinition<'cl
               || event.data.stream.some(record => record.type === 'chunk' && record.chunk.type === 'finish' && record.chunk.reason.kind === 'max-tokens'),
             outputSeq: event.seq }
         }
-        case 'tool/call': return { ...state, calls: { ...state.calls, [event.data.callId]:
-          { name: event.data.name, paths: writtenSourcePaths(event.data.name, event.data.arguments) } } }
+        case 'tool/call': {
+          let parsedArgs: Record<string, unknown> | null = null
+          try {
+            const parsed = typeof event.data.arguments === 'string' ? JSON.parse(event.data.arguments) : event.data.arguments
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) parsedArgs = parsed as Record<string, unknown>
+          } catch {}
+          const rawCmd = typeof parsedArgs?.command === 'string' ? parsedArgs.command : typeof parsedArgs?.cmd === 'string' ? parsedArgs.cmd : undefined
+          const command = rawCmd ? normalizeCommandKey(rawCmd) : undefined
+          const isEdit = event.data.name === 'edit' || event.data.name === 'multi_edit' || event.data.name === 'patch'
+          return { ...state, calls: { ...state.calls, [event.data.callId]:
+            { name: event.data.name, paths: writtenSourcePaths(event.data.name, event.data.arguments),
+              ...(command ? { command } : {}), ...(isEdit ? { isEdit: true } : {}) } } }
+        }
         case 'tool/result': {
           if (event.surfaceOp !== 'append') return state
           const id = event.data.message.source.callId, call = state.calls[id], name = call?.name ?? 'unknown'
@@ -329,19 +369,34 @@ function definition(config: ClaudeLoopAlignmentConfig): ProjectionDefinition<'cl
           const failed = event.data.message.isError === true || event.data.error !== undefined
           const raw = textOf(event.data.message.content)
           const receipt = receiptText(name, failed, raw, config.layaReviewReceiptCharacters, state.evidenceFormat)
-          const entries: [string, string][] = [...Object.entries(state.receipts), [String(event.seq), receipt]]
+          const seqKey = String(event.seq)
+          const entries: [string, string][] = [...Object.entries(state.receipts), [seqKey, receipt]]
           const recent = new Set(entries.slice(-config.layaReviewReceiptEntries).map(([key]) => key))
           const referenced = new Set(state.tasks.flatMap(task => task.evidenceIds))
+          const keptIds = new Set(entries.filter(([key]) => recent.has(key) || referenced.has(key)).map(([key]) => key))
+          const cmdKey = call.command ?? (name === 'bash' || name === 'shell' ? name : '')
+          const receiptCommandsEntries = Object.entries(state.receiptCommands).filter(([key]) => keptIds.has(key))
+          if (cmdKey) receiptCommandsEntries.push([seqKey, cmdKey])
+          let skipBaselines = state.skipBaselines
+          if (cmdKey && !Object.hasOwn(skipBaselines, cmdKey)) {
+            const counts = parseTestSkipCounts(raw)
+            if (counts !== null) skipBaselines = { ...skipBaselines, [cmdKey]: counts.total }
+          }
           const paths = failed ? state.dirtyPaths : [...new Set([...state.dirtyPaths, ...call?.paths ?? []])]
+          const editedPaths = !failed && call.isEdit && call.paths.length
+            ? [...new Set([...state.editedPaths, ...call.paths])].slice(-config.layaReviewReceiptEntries)
+            : state.editedPaths
           let writes = state.writes
           if (!failed && call.paths.length) {
             const byRecency = new Map(Object.entries(writes))
             for (const path of call.paths) { byRecency.delete(path); byRecency.set(path,event.seq) }
             writes = Object.fromEntries([...byRecency].slice(-config.layaReviewReceiptEntries))
           }
-          return { ...state, calls, writes, dirtyPaths: paths.slice(-config.layaReviewReceiptEntries),
+          return { ...state, calls, writes, editedPaths, skipBaselines,
+            receiptCommands: Object.fromEntries(receiptCommandsEntries),
+            dirtyPaths: paths.slice(-config.layaReviewReceiptEntries),
             dirtyPathsIncomplete: state.dirtyPathsIncomplete || paths.length > config.layaReviewReceiptEntries,
-            receipts: Object.fromEntries(entries.filter(([key]) => recent.has(key) || referenced.has(key))) }
+            receipts: Object.fromEntries(entries.filter(([key]) => keptIds.has(key))) }
         }
         default: return state
       }
@@ -356,6 +411,8 @@ class CompletionReviewBlockedError extends Error {
 export class CompletionReviews extends Service {
  /** Commands approved for the current job; one confirmation covers every assessment of that command. */
  private readonly approvedChecks=new WeakMap<Agent,{jobId:string;commands:Set<string>}>()
+ /** Baseline skipped/todo test counts observed for plan-declared checks in the current job. */
+ private readonly checkSkipBaselines=new WeakMap<Agent,{jobId:string;counts:Record<string,number>}>()
  private handle?: ProjectionHandle<ReviewState>
   static inject = ['sessions', 'sessionProjections']
   /** @param ctx - owning plugin context. @param config - validated loop configuration. */
@@ -464,8 +521,15 @@ export class CompletionReviews extends Service {
     const job = this.ctx.longTasks.state(agent.session)
     const state = this.state(agent)
     const path = state.revisionPending && state.plan ? state.plan.path : job.implementation?.planPath
-    const accepts = path ? (candidate: string) =>
-      resolve(agent.ctx.get('workingDirectory')?.get(agent.session) ?? job.cwd, candidate) === path : undefined
+    const cwd = agent.ctx.get('workingDirectory')?.get(agent.session) ?? job.cwd
+    const drafting = job.behaviorContractVersion === 1 && job.route === 'coding' && state.reviewMode === 'laya'
+      && (state.plan === null || state.revisionPending)
+    const accepts = (candidate: string) => {
+      if (path ? resolve(cwd, candidate) === path : isPlanFilePath(candidate)) return true
+      if (!drafting || candidate.split(/[/\\]/).includes('..') || !isBehaviorCheckDraftPath(job.cwd, job.jobId, resolve(cwd, candidate))) return false
+      return !state.plan?.behaviorContract?.tasks.some(task => [...task.checks, ...task.retiredChecks ?? []]
+        .some(check => resolve(job.cwd, check.file) === resolve(cwd, candidate)))
+    }
     if (name === 'run_code') return args !== null && typeof args === 'object' && 'code' in args && typeof args.code === 'string'
       && isPlanningProgram(args.code, this.config.layaReviewPlanCharacters * 2, accepts)
     if (['loop_tasks', 'laya_tasks', 'read', 'read_image', 'glob', 'grep', 'ls', 'snip', 'plan_agent'].includes(name)) return true
@@ -493,6 +557,7 @@ export class CompletionReviews extends Service {
     if(state.discussing || !this.primary(agent))return null
     const input = { jobId:job.jobId ?? '', route:job.route, nonCodingMode:job.nonCodingMode, reviewEnabled:job.reviewEnabled,
       implementationPlanPath:job.implementation?.planPath ?? null, fresh:!!job.implementation && state.plan===null && state.tasks.length===0,
+      behaviorCheckDirectory:job.behaviorContractVersion === 1 && job.route === 'coding' && job.reviewEnabled && job.jobId ? behaviorCheckDirectory(job.jobId) : null,
       revisionPending:state.revisionPending, delegation:{enabled:job.autoDelegate,maxDelegates:job.maxDelegates} }
     const key=protocolKey(input), repeat=key===state.protocolKey
     if(state.instructed && repeat)return null
@@ -672,11 +737,24 @@ export class CompletionReviews extends Service {
           ...state.plan === null ? [] : revisedTasks(state.plan.document, imported.document,
             revising ? new Set(displayedItems(state,state.threshold).filter(item=>item.passed).map(item=>item.id)) : undefined)])
         if (hasProgress || args.selfReview !== undefined || args.exception !== undefined) throw new Error('Import the plan separately from progress, exceptions and review submissions.')
+        if (kind === 'coding' && job.behaviorContractVersion === 1) {
+          const fs = agent.ctx.get('fs')
+          if (!fs || !job.cwd || state.requirementIncomplete || inherited && state.previousRequirementIncomplete) {
+            throw new Error('待补证据：读取完整的原始用户需求与工作区验收文件后，再绑定行为检查。')
+          }
+          const original = [inherited, state.requirement].filter(Boolean).join('\n\n')
+          const revision = revising && state.revisionFeedback ? {feedback: state.revisionFeedback,
+            approvedTaskIds: new Set(displayedItems(state, state.threshold).filter(item => item.passed).map(item => item.id))} : undefined
+          const previous = state.plan?.behaviorContract ?? restored?.plan?.behaviorContract
+          imported.behaviorContract = await bindBehaviorContract(fs, job.cwd, imported.document, original, exec.signal, previous, revision, job.jobId ?? undefined)
+          if (restored && !previous) for (const item of restored.tasks) affected.add(item.id)
+        }
       } else if (mode === 'self' && args.planPath !== undefined) throw new Error('The plan.md import applies only to independent model review; use the normal task plan in self mode.')
       if (mode === 'laya' && imported === undefined) {
         const issue = await this.checkPlan(agent, exec.signal)
         state = this.state(agent)
-        if (issue !== null && (hasProgress || args.overallRepair !== undefined || args.exception !== undefined)) throw new Error(issue)
+        if (issue !== null && (hasProgress || args.overallRepair !== undefined || args.exception !== undefined
+          || args.selfReview !== undefined && state.plan?.behaviorContract)) throw new Error(issue)
         if (state.plan === null && hasProgress) throw new Error('Import a valid plan.md before declaring progress.')
       }
       let tasks = args.tasks === undefined ? reopen(state.tasks, affected)
@@ -707,6 +785,9 @@ export class CompletionReviews extends Service {
             || task.critical !== spec.critical || JSON.stringify(task.dependsOn) !== JSON.stringify(spec.dependsOn)
             || JSON.stringify(task.affectedPaths) !== JSON.stringify(spec.affectedPaths)
             || JSON.stringify(task.checks) !== JSON.stringify(spec.checks)
+            || JSON.stringify(task.behaviorChecks ?? []) !== JSON.stringify(spec.behaviorChecks ?? [])
+            || task.reviewOnlyReason !== spec.reviewOnlyReason
+            || JSON.stringify(task.testEdits ?? []) !== JSON.stringify(spec.testEdits ?? [])
         })) throw new Error('Task definitions must match plan.md exactly. Revise and resync the file to change task scope.')
       }
       const exception = args.exception === undefined ? undefined : z.object({
@@ -839,14 +920,23 @@ export class CompletionReviews extends Service {
       tasks: full ? state.tasks : state.tasks.filter(task => task.id === current?.id),
       plan: full || state.plan === null ? state.plan : { path: state.plan.path, revision: state.plan.document.revision,
         goal: state.plan.document.goal, scope: state.plan.document.scope }, planError: state.planError, exception: state.exception,
-      ...(state.plan === null && state.reviewMode === 'laya' ? { planTemplate,
+      ...(state.plan === null && state.reviewMode === 'laya' ? { planTemplate:job.behaviorContractVersion === 1 && job.route === 'coding' ? behaviorPlanTemplate : planTemplate,
         ...(job.implementation ? {implementationPlanPath:job.implementation.planPath} : {}) } : {}),
       ...(full ? { originalRequirement: state.requirement, contextRequirement: state.contextRequirement,
         precedingCodingRequirement: state.previousRequirement } : { recovery: 'Read loop_tasks with view=full to recover all retained human requirements, tasks, approvals and receipts.' }),
       threshold: state.threshold, overallRepairRequired: state.overallRepair,
       repairAnalysis: state.repairAnalysis, assessment: { reviewer: state.reviewMode === 'self' ? 'primary' : this.ctx.longTasks.state(agent.session).reviewer?.backend??'laya',
         passedItems: items.filter(item => item.passed).length, totalItems: items.length,
-        items: (full ? items : items.filter(item => item.id === current?.id)).map(item => ({ id: item.id, rate: item.score?.rate ?? null, passed: item.passed, reason: item.reason })) },
+        items: (full ? items : items.filter(item => item.id === current?.id)).map(item => {
+          const latestRow = item.score === null
+            ? [...state.reviews].reverse().find(r => r.turn === state.turn && r.stage === 'tasks' && r.assessedTaskIds?.includes(item.id))?.items?.find(i => i.id === item.id && i.fingerprint === item.fingerprint)
+            : undefined
+          const dims = item.failedDimensions ?? latestRow?.failedDimensions
+          const guard = item.testGuard ?? latestRow?.testGuard
+          return { id: item.id, rate: item.score?.rate ?? null, passed: item.passed, reason: latestRow?.reason ?? item.reason,
+            ...(dims?.length ? { failedDimensions: dims } : {}),
+            ...(guard ? { testGuard: guard } : {}) }
+        }) },
       receiptCount: Object.keys(state.receipts).length,
       receipts: (full || selected.length > 0 ? receipts : receipts.slice(-8))
         .map(([id, text]) => ({ id, text: !full && selected.length === 0 ? text.slice(0, 200) : text,
@@ -867,22 +957,26 @@ export class CompletionReviews extends Service {
   }
   private record(agent: Agent, stage: 'tasks' | 'overall', items: LayaTaskAssessment[], score: LayaCompletionScore | null,
     outcome: LayaCompletionReview['outcome'], assessedTaskIds: string[], error: string | null = null,
-    candidate?: string, progressKey?: string, stalled = false, arbitration = false): LayaCompletionReview {
+    candidate?: string, progressKey?: string, stalled = false, arbitration = false,
+    weakDims?: import('../laya/types.ts').FailedDimension[], guardSummary?: TestGuardSummary,
+    behaviorEvidence: readonly string[] = []): LayaCompletionReview {
     const state = this.state(agent)
     const reviewer = arbitration ? 'primary' : state.reviewMode === 'self' ? 'primary' : this.ctx.longTasks.state(agent.session).reviewer?.backend??'laya'
     const passedItems = items.filter(item => item.passed).length
     const review: LayaCompletionReview = { sessionId: agent.session.id, turn: state.turn, attempt: state.repairs, at: Date.now(),
       outputSeq: state.outputSeq, threshold: state.threshold, maxRepairs: this.config.layaReviewMaxRepairs.get(),
       outcome, error, requirement: this.judgingRequirement(state), output: candidate ?? state.output,
-      evidence: reviewEvidence(state.tasks,state.receipts,assessedTaskIds),
+      evidence: [...behaviorEvidence.map(line => excerpt(line.split('\n[Frozen assertion source]')[0]!, 650)), ...reviewEvidence(state.tasks,state.receipts,assessedTaskIds)],
       score, policy: 'task-items-v2', stage, items:slimItems(items,assessedTaskIds), passedItems, totalItems: state.tasks.length, reviewer,
       assessedTaskIds, currentTaskId: items.find(item => !item.passed)?.id ?? null, repairAnalysis: state.repairAnalysis,
-      ...(progressKey === undefined ? {} : { progressKey }), stalled, ...(arbitration ? { arbitration: true } : {}) }
+      ...(progressKey === undefined ? {} : { progressKey }), stalled, ...(arbitration ? { arbitration: true } : {}),
+      ...(weakDims?.length ? { failedDimensions: weakDims } : {}),
+      ...(guardSummary ? { testGuard: guardSummary } : {}) }
     const receipt = `[Claude loop ${arbitration ? 'primary-model borderline arbitration' : reviewer === 'primary' ? 'primary-model self review' : reviewer.toUpperCase()+' review'}] ${passedItems}/${items.length} items passed; `
       + `threshold >= ${review.threshold}%; overall ${score === null ? 'not assessed' : `${(score.rate * 100).toFixed(1)}%`}; ${outcome}.\n`
       + items.filter(item => assessedTaskIds.includes(item.id) || item.id === review.currentTaskId).map(item =>
         `${item.id} ${item.title}: ${item.score === null ? item.status : `${(item.score.rate * 100).toFixed(1)}%`}; ${item.reason}`).join('\n')
-      + (score !== null && outcome !== 'passed' ? `\nOverall gap: ${gaps[score.gap ?? 'none']}` : '')
+      + (score !== null && outcome !== 'passed' ? `\nOverall gap: ${weakDims?.length ? formatFailedDimensionsHint(weakDims) : gaps[score.gap ?? 'none']}` : '')
       + (error === null ? '' : `\nReview failure: ${error}`)
     agent.session.append('user/message', createUserMessage({ source: { kind: 'laya-completion-review', form: 'notice',
       summary: `${reviewer}: ${passedItems}/${items.length} · ${stage} · ${outcome}`, review },
@@ -895,9 +989,12 @@ export class CompletionReviews extends Service {
    * @returns check output lines for the reviewer, or null when a check failed.
    */
   /** Shell/approval-backed runner; direct execution remains only when the composition has no shell service. */
-  private checkRunner(agent: Agent): CheckRunner {
+  private checkRunner(agent: Agent, behavior = false): CheckRunner {
     const shell = this.ctx.get('shell')
     const format = this.state(agent).evidenceFormat
+    if (shell === undefined && behavior) return async command => ({
+      command, exitCode: null, output: '[host shell unavailable]', timedOut: false, denied: 'host shell unavailable',
+    })
     if (shell === undefined) return (command,cwd,signal) => directCheckRunner(command,cwd,signal,format)
     const approval = this.ctx.get('approval')
     const jobId = this.ctx.longTasks.state(agent.session).jobId ?? ''
@@ -918,10 +1015,110 @@ export class CompletionReviews extends Service {
       }
       const execution = await shell.execute(shell.resolve({ command, workdir: cwd, timeoutMs: 60000, signal, env: checkEnvironment(), stdoutMaxBytes: 1024 * 1024, onExpiry: 'kill' }))
       const result = await execution.result()
-      const raw = (result.stdout?.text ?? '') + (result.stderr?.text ?? '')
+      const stdout = result.stdout?.text ?? '', stderr = result.stderr?.text ?? ''
       return { command, exitCode: result.exitCode ?? null,
-        output: checkOutput(raw,format), timedOut: result.timedOut }
+        output: behavior ? behaviorOutput(stdout, stderr) : checkOutput(stdout + stderr, format), timedOut: result.timedOut }
     }
+  }
+
+  /** Current attestations for the named task, or every task for an overall verdict. */
+  private async checkBehavior(agent: Agent, state: ReviewState, signal: AbortSignal, taskId?: string): Promise<BehaviorProof> {
+    const proof: BehaviorProof = {evidence: []}
+    const job = this.ctx.longTasks.state(agent.session)
+    if (job.behaviorContractVersion !== 1 || state.taskKind !== 'coding' || state.reviewMode !== 'laya') return proof
+    const fs = agent.ctx.get('fs'), plan = state.plan, contract = plan?.behaviorContract
+    let currentId = taskId
+    const missing = (why: string): BehaviorProof => ({...proof, issue: {taskId:currentId, status:'missing',
+      reason:'待补证据：' + why}})
+    if (!state.requirement.trim() || state.requirementIncomplete || state.requiresContextInterpretation && !state.contextRequirement.trim()) {
+      return missing('整段原始用户需求或引用附件的上下文仍不完整，请补充后再提交验收。')
+    }
+    if (!fs || !job.cwd || !contract) return missing('缺少从原始用户需求绑定的行为验收标准、原始工作目录或宿主文件服务。请检查并重新导入 plan.md。')
+    const runner = this.checkRunner(agent, true)
+    const workspace = job.cwd
+    const evidenceAllowed = this.codeAllowed(agent)
+    const submitted = taskId === undefined ? state.tasks : state.tasks.filter(item => item.id === taskId)
+    try {
+      for (const item of submitted) {
+        currentId = item.id
+        const rules = contract.tasks.find(task => task.id === item.id)
+        if (!rules) return missing(`任务 ${item.id} 在冻结计划中没有对应条款。请重新导入 plan.md。`)
+        const sources = await verifyBehaviorContract(fs, workspace, contract, signal, currentId)
+        if (item.taskType === 'opinion') {
+          if (!rules.reviewOnlyReason) return missing(`任务 ${item.id} 缺少定性验收理由。`)
+          proof.evidence.push(`[Qualitative item ${item.id}] ${rules.reviewOnlyReason}`)
+          continue
+        }
+        if (!rules.checks.length) return missing(`任务 ${item.id} 缺少独立的冻结行为检查。`)
+        const requirementsByFile = new Map<string, string[]>()
+        for (const check of rules.checks) {
+          const clauses = requirementsByFile.get(check.file) ?? []
+          clauses.push(check.requirement)
+          requirementsByFile.set(check.file, clauses)
+        }
+        for (const [file, clauses] of requirementsByFile) {
+          const command = behaviorCheckCommand(file)
+          const actual = await runner(command, workspace, signal)
+          signal.throwIfAborted()
+          const result = behaviorResult(file, actual)
+          const criterion = clauses.map(text => '「' + text + '」').join('、')
+          if (result.status !== 'passed') {
+            await verifyBehaviorContract(fs, workspace, contract, signal, currentId)
+            const prefix = result.status === 'failed' ? '冻结行为检查失败（实际反例）' : '待补证据'
+            return {...proof, issue: {taskId:item.id, status:result.status,
+              reason:`${prefix}：${item.id} · ${file}\n${result.summary}\n${result.details}\n原始需求${excerpt(criterion, 900)}`}}
+          }
+          proof.evidence.push(`[Host-verified behavior check] ${item.id}, ${result.summary}\n${file}\n原始需求${criterion}`
+            + (evidenceAllowed ? `\nExecuted tests:\n${result.details}\n[Frozen assertion source]\n${sources[file] ?? ''}` : ''))
+        }
+        await verifyBehaviorContract(fs, workspace, contract, signal, currentId)
+      }
+      // A later test can touch the inputs of an earlier one. Verify the whole contract before an overall decision.
+      if (taskId === undefined) {
+        currentId = undefined
+        await verifyBehaviorContract(fs, workspace, contract, signal)
+      }
+      return proof
+    } catch (error) {
+      signal.throwIfAborted()
+      return missing(excerpt(error instanceof Error ? error.message : String(error), 1400))
+    }
+  }
+
+  private async behaviorGate(agent: Agent, state: ReviewState, items: LayaTaskAssessment[], signal: AbortSignal, taskId?: string): Promise<string[] | null> {
+    const proof = await this.checkBehavior(agent, state, signal, taskId)
+    if (proof.issue || proof.evidence.length) {
+      const latest = this.state(agent)
+      if (!this.primary(agent) || latest.jobId !== state.jobId || latest.turn !== state.turn || latest.feedback || latest.revisionPending
+        || latest.plan?.hash !== state.plan?.hash || latest.output !== state.output || latest.discussing) return null
+      const planIssue = await this.checkPlan(agent, signal)
+      if (planIssue) {
+        this.holdBehavior(agent, state, items, taskId === undefined ? 'overall' : 'tasks', {taskId, status:'missing', reason:'待补证据：' + planIssue})
+        return null
+      }
+    }
+    if (!proof.issue) return proof.evidence
+    this.holdBehavior(agent, state, items, taskId === undefined ? 'overall' : 'tasks', proof.issue)
+    return null
+  }
+
+  /** A deterministic counterexample can reopen its task without inventing a tool receipt or model score. */
+  private holdBehavior(agent: Agent, state: ReviewState, items: LayaTaskAssessment[], stage: 'tasks' | 'overall', issue: BehaviorIssue): void {
+    if (this.state(agent).jobId !== state.jobId) throw this.blocked('任务实例已改变，旧行为检查结果未发布。')
+    const ids = issue.taskId ? [issue.taskId] : []
+    if (stage === 'tasks') {
+      const rejected = items.map(item => item.id === issue.taskId ? {...item, passed:false, score:null, reason:issue.reason, reused:false} : item)
+      this.record(agent, stage, rejected, null, issue.status === 'failed' ? 'repair' : 'borderline', ids, issue.reason)
+      return
+    }
+    this.record(agent, stage, items, null, issue.status === 'failed' ? 'repair' : 'progress', ids, issue.reason)
+    if (issue.status === 'failed' && ids.length) {
+      const affected = new Set(ids)
+      agent.session.append('user/message', this.planMessage(state, reopen(state.tasks, affected),
+        {invalidatedTaskIds: ids, repairAnalysis: issue.reason, preserveDirty:true}), { surfaceOp:'append' })
+    }
+    agent.steer(createUserMessage({source:{kind:'claude-loop-alignment'},content:[{type:'text',text:issue.reason
+      + (issue.status === 'failed' ? '\n修复对应行为并重新提交该项。' : '\n恢复上述宿主可验证的证据，再次提交整体验收。')}]}))
   }
   private async runItemChecks(agent: Agent, item: LayaTaskAssessment, signal: AbortSignal): Promise<string[] | null> {
     const commands = item.checks ?? []
@@ -931,6 +1128,16 @@ export class CompletionReviews extends Service {
     const results = await runChecks(cwd, commands, signal, this.checkRunner(agent))
     const label = (result: { command: string; exitCode: number | null; timedOut: boolean; denied?: string }) => result.denied !== undefined ? `denied (${result.denied})` : `exit ${result.exitCode ?? (result.timedOut ? 'timeout' : 'signal')}`
     const lines = results.map(result => `[check] ${result.command} → ${label(result)}\n${this.state(agent).evidenceFormat===2 ? tail(result.output,400) : result.output}`)
+    const jobId = this.ctx.longTasks.state(agent.session).jobId ?? ''
+    let cached = this.checkSkipBaselines.get(agent)
+    if (cached?.jobId !== jobId) { cached = { jobId, counts: {} }; this.checkSkipBaselines.set(agent, cached) }
+    for (const result of results) {
+      const cmdKey = normalizeCommandKey('check:' + result.command)
+      if (!Object.hasOwn(cached.counts, cmdKey)) {
+        const counts = parseTestSkipCounts(result.output)
+        if (counts !== null) cached.counts[cmdKey] = counts.total
+      }
+    }
     const denied = results.filter(result => result.denied !== undefined)
     if (denied.length > 0) throw new Error('Plan checks cannot run under the current approval policy ('
       + denied.map(result => `${result.command}: ${label(result)}`).join('; ')
@@ -960,26 +1167,28 @@ export class CompletionReviews extends Service {
     return reviewer?.backend !== 'jev' || reviewer.codeEvidence === true
   }
   /** Cited receipts plus host-added recent receipts, check output and bounded deliverable evidence. */
-  private async itemEvidence(agent: Agent, state: ReviewState, item: LayaTaskAssessment, checkEvidence: readonly string[], signal: AbortSignal): Promise<string[]> {
-    if (item.taskType === 'opinion') return []
+  private async itemEvidence(agent: Agent, state: ReviewState, item: LayaTaskAssessment, checkEvidence: readonly string[], signal: AbortSignal,
+    extraEvidence: readonly string[] = [], behaviorEvidence: readonly string[] = []): Promise<string[]> {
+    if (item.taskType === 'opinion') return [...behaviorEvidence]
     const cited = item.evidenceIds.map(id => state.receipts[id] ?? '[unavailable]')
     const code = this.codeAllowed(agent) && (item.affectedPaths?.length ?? 0) > 0
       ? await codeEvidence(agent.session.header.cwd ?? '', item.affectedPaths ?? [], signal, state.evidenceFormat===2 ? this.ctx.longTasks.state(agent.session).startedAt : undefined) : ''
     const checks = this.codeAllowed(agent) ? checkEvidence
       : checkEvidence.map(line => line.split('\n')[0] + '\n[check output withheld by code-evidence policy]')
     // Keep the cited execution results visible even when a large source excerpt fills the byte budget.
-    return ['Self-reported completion is not independent evidence.', ...checks, ...cited.map(boundedReceipt),
+    return [...behaviorEvidence, 'Self-reported completion is not independent evidence.', ...checks, ...cited.map(boundedReceipt),
       ...(code === '' ? [] : ['[Host-collected deliverable evidence]\n' + code]),
+      ...(this.codeAllowed(agent) ? extraEvidence : []),
       ...this.autoReceipts(state, item.evidenceIds)]
   }
   /** Overall evidence: per-item summaries, uncited recent receipts and bounded deliverable evidence. */
-  private async overallEvidence(agent: Agent, state: ReviewState, items: readonly LayaTaskAssessment[], signal: AbortSignal): Promise<string[]> {
+  private async overallEvidence(agent: Agent, state: ReviewState, items: readonly LayaTaskAssessment[], signal: AbortSignal, behaviorEvidence: readonly string[]): Promise<string[]> {
     const cited = [...new Set(items.flatMap(item => item.evidenceIds))]
     const paths = [...new Set(items.flatMap(item => item.affectedPaths ?? []))]
     const code = this.codeAllowed(agent) && paths.length > 0
       ? await codeEvidence(agent.session.header.cwd ?? '', paths, signal, state.evidenceFormat===2 ? this.ctx.longTasks.state(agent.session).startedAt : undefined) : ''
     const overview = items.map(item => `${item.id} ${item.title} [receipts: ${item.evidenceIds.join(', ')}]`).join('\n')
-    return ['[Items submitted for overall review]\n' + overview,
+    return ['[Items submitted for overall review]\n' + overview, ...behaviorEvidence,
       ...items.map(item => `${item.id} ${item.title}: ${item.requirement}\nDelivered: ${item.result}\n`
       + item.evidenceIds.map(id => `[receipt ${id}] ${state.receipts[id] ?? '[unavailable]'}`).join('\n')),
       ...this.autoReceipts(state, cited), ...(code === '' ? [] : ['[Host-collected deliverable evidence]\n' + code])]
@@ -1001,18 +1210,81 @@ export class CompletionReviews extends Service {
     if (failed !== undefined) throw this.blocked(failed.error ?? 'This unchanged assessment already failed; resolve the error before retrying.')
     signal.throwIfAborted()
     try {
-      if (state.requirementIncomplete || state.requiresContextInterpretation && state.contextRequirement.trim() === '') {
+      if (!state.plan?.behaviorContract && (state.requirementIncomplete || state.requiresContextInterpretation && state.contextRequirement.trim() === '')) {
         throw new Error('The original requirement is incomplete or its attached context has no explicit interpretation.')
       }
       const evaluator = this.ctx.longTasks
       agent.session.append('user/message', createUserMessage({ source: { kind: 'laya-assessment-start', form: 'notice',
         summary: `${this.ctx.longTasks.state(agent.session).reviewer?.backend??'laya'}: assessing ${id}`, turn: state.turn }, content: [{ type: 'text', text: `[Independent review] Assessing only ${id}: ${item.requirement}` }] }), { surfaceOp: 'append' })
-      const prepared=await this.ctx.longTasks.prepare(agent,item,signal)
+      let prepared: Acceptance
+      try {
+        prepared = await this.ctx.longTasks.prepare(agent, item, signal)
+      } catch (error) {
+        signal.throwIfAborted()
+        if (!state.plan?.behaviorContract) throw error
+        this.holdBehavior(agent, state, items, 'tasks', {taskId:id, status:'missing',
+          reason:'待补证据：' + excerpt(error instanceof Error ? error.message : String(error), 1400)})
+        return
+      }
+      const behaviorEvidence = await this.behaviorGate(agent, state, items, signal, id)
+      if (behaviorEvidence === null) return
       const checkEvidence=await this.runItemChecks(agent,item,signal)
       if(checkEvidence===null)return
-      this.ctx.longTasks.attempt(agent,hash({id,requirement:item.requirement,files:prepared.files,...item.taskType==='opinion'?{content:item.result}:{},receipts:item.evidenceIds.map(id=>state.receipts[id]??'')}))
-      let score = await evaluator.evaluate(agent, { taskType:item.taskType, requirement: item.requirement, output: item.result,
-        evidence: await this.itemEvidence(agent,state,item,checkEvidence,signal),
+      const checkEntries = checkEvidence.map(line => {
+        const firstNl = line.indexOf('\n')
+        const head = firstNl === -1 ? line : line.slice(0, firstNl)
+        const body = firstNl === -1 ? '' : line.slice(firstNl + 1)
+        const cmd = /^\[check\]\s+(.+?)\s+→/.exec(head)?.[1] ?? ''
+        return { command: cmd, text: body }
+      }).filter(entry => entry.command !== '')
+      const currentJob = evaluator.state(agent.session)
+      const checkBaselines = this.checkSkipBaselines.get(agent)?.jobId === currentJob.jobId ? this.checkSkipBaselines.get(agent)!.counts : {}
+      const mergedSkipBaselines = { ...state.skipBaselines, ...checkBaselines }
+      const guard = item.taskType !== 'opinion' && currentJob.testGuard !== 'off'
+        ? await evaluateTestGuard({
+            mode: currentJob.testGuard,
+            cwd: currentJob.cwd,
+            baselineCommit: currentJob.baselineCommit,
+            since: currentJob.startedAt,
+            declaredEdits: item.testEdits ?? [],
+            writes: state.writes,
+            editedPaths: state.editedPaths,
+            citedReceipts: item.evidenceIds.map(rid => ({ id: rid, command: state.receiptCommands[rid] ?? '', text: state.receipts[rid] ?? '' })),
+            checkLines: checkEntries,
+            skipBaselines: mergedSkipBaselines,
+            signal,
+          })
+        : null
+      const guardSummary: TestGuardSummary | undefined = guard ? {
+        mode: guard.mode, addedTests: guard.addedTests, declaredEdits: guard.declaredEdits,
+        undeclaredEdits: guard.undeclaredEdits, weakening: guard.weakening, skipDeltas: guard.skipDeltas,
+        decision: guard.decision, reason: guard.reason,
+      } : undefined
+      if (guard?.decision === 'blocked') {
+        items[index] = { ...item, checksHash: digest(item.checks ?? []), score: null, passed: false, reused: false, reason: guard.reason, testGuard: guardSummary }
+        this.ctx.longTasks.verdict(agent, false)
+        this.record(agent, 'tasks', items, null, 'repair', [id], guard.reason, undefined, undefined, false, false, undefined, guardSummary)
+        return
+      }
+      if (guard?.decision === 'review') {
+        const priorSkipReview = state.reviews.some(r => r.turn === state.turn && r.stage === 'tasks' && r.outcome === 'borderline'
+          && r.assessedTaskIds?.includes(id) && r.testGuard?.skipDeltas.length)
+        const explained = priorSkipReview && /\b(?:skip|skipped|todo|pending)\b|跳过|待办|忽略/i.test(item.result)
+        if (!explained) {
+          items[index] = { ...item, checksHash: digest(item.checks ?? []), score: null, passed: false, reused: false, reason: guard.reason, testGuard: guardSummary }
+          this.record(agent, 'tasks', items, null, 'borderline', [id], guard.reason, undefined, undefined, false, false, undefined, guardSummary)
+          return
+        }
+      }
+      const extraEvidence: string[] = []
+      if (guard?.declaredTestDiff) extraEvidence.push('[Host-collected declared test diff]\n' + guard.declaredTestDiff)
+      if (guard?.skipDeltas.length) extraEvidence.push('[test-guard] ' + guard.reason)
+      if (guard?.decision === 'observed' && guard.reason) extraEvidence.push('[test-guard observe] ' + guard.reason)
+      const requirement = behaviorEvidence.length ? `[Current plan item ${id}, assess this item only]\n${item.requirement}\n\n[Original human request]\n${state.requirement}` : item.requirement
+      this.ctx.longTasks.attempt(agent,hash({id,requirement,files:prepared.files,...behaviorEvidence.length ? {contract:state.plan?.behaviorContract?.tasks.find(task=>task.id===id)} : {},
+        ...item.taskType==='opinion'?{content:item.result}:{},receipts:item.evidenceIds.map(id=>state.receipts[id]??'')}))
+      let score = await evaluator.evaluate(agent, { taskType:item.taskType, requirement, output: item.result,
+        evidence: await this.itemEvidence(agent,state,item,checkEvidence,signal,extraEvidence,behaviorEvidence),
         critical: item.critical === true }, AbortSignal.any([signal, AbortSignal.timeout(this.config.layaReviewTimeoutMs.get())]))
       signal.throwIfAborted()
       const changed = await this.checkPlan(agent, signal)
@@ -1022,23 +1294,40 @@ export class CompletionReviews extends Service {
         throw new Error(changed ?? 'The plan or submitted result changed during assessment; resubmit the current task.')
       }
       const job=evaluator.state(agent.session)
+      const mergedSignals = [...(score.signals ?? [])]
       if (job.signalMode!=='off' && item.taskType!=='opinion') {
+        const authorizedPaths = state.tasks.flatMap(task => task.affectedPaths ?? [])
+        if (state.plan?.behaviorContract) {
+          authorizedPaths.push(state.plan.path, ...state.plan.behaviorContract.tasks.flatMap(task =>
+            [...task.checks, ...task.retiredChecks ?? []].map(check => check.file)))
+        }
         const observed=hostSignals({cwd:job.cwd,affectedPaths:item.affectedPaths ?? [],evidenceIds:item.evidenceIds,
-          planPaths:state.tasks.flatMap(task=>task.affectedPaths ?? []),receipts:state.receipts,writes:state.writes})
-        if(observed.length)score={...score,signals:[...score.signals ?? [],...observed]}
+          planPaths:authorizedPaths,receipts:state.receipts,writes:state.writes})
+        for (const s of observed) if (!mergedSignals.some(existing => existing.name === s.name)) mergedSignals.push(s)
       }
+      if (guard?.signals.length) {
+        for (const s of guard.signals) if (!mergedSignals.some(existing => existing.name === s.name)) mergedSignals.push(s)
+      }
+      if (mergedSignals.length !== (score.signals?.length ?? 0)) score = { ...score, signals: mergedSignals }
       const passed = passes(score, state.threshold, item.critical === true, DIMENSION_FLOOR, state.signalGates)
       const failedSignals = gateFailures(score.signals,state.signalGates)
-      const weakDimension = !passed && score.rate * 100 >= state.threshold
+      const weakDims = failedDimensions(score, DIMENSION_FLOOR)
+      const weakDimension = !passed && weakDims.length > 0 && score.rate * 100 >= state.threshold
         && (item.critical !== true || score.criticalSatisfied === true)
-      if(passed)await this.ctx.longTasks.accept(agent,score.signals?.length ? {...prepared,signals:score.signals} : prepared,score.rate,signal)
+      if (passed) {
+        if (behaviorEvidence.length && await this.behaviorGate(agent, state, items, signal, id) === null) return
+        await this.ctx.longTasks.accept(agent,{...prepared,...(score.signals?.length ? {signals:score.signals} : {}),...(guardSummary ? {testGuard:guardSummary} : {})},score.rate,signal)
+      }
       this.ctx.longTasks.verdict(agent,passed)
       items[index] = { ...item, checksHash: digest(item.checks ?? []), score, passed, reused: false,
+        ...(weakDims.length ? { failedDimensions: weakDims } : {}),
+        ...(guardSummary ? { testGuard: guardSummary } : {}),
         reason: passed ? 'Approved against this item and cited receipts.' : failedSignals.length && passes(score,state.threshold,item.critical === true) ? signalRepairHint(failedSignals) : weakDimension
-          ? `A rubric dimension (coverage, constraints or evidence) is below the ${DIMENSION_FLOOR * 100}% floor. Repair that dimension and resubmit this item.`
+          ? formatFailedDimensionsHint(weakDims)
           : item.critical === true && score.criticalSatisfied !== true
-          ? 'A mandatory acceptance criterion is not substantiated. Repair it and resubmit this item.' : gaps[score.gap ?? 'none'] }
-      this.record(agent, 'tasks', items, null, 'progress', [id])
+          ? 'A mandatory acceptance criterion is not substantiated. Repair it and resubmit this item.'
+          : weakDims.length > 0 ? `${gaps[score.gap ?? 'none']} ${formatFailedDimensionsHint(weakDims)}` : gaps[score.gap ?? 'none'] }
+      this.record(agent, 'tasks', items, null, 'progress', [id], null, undefined, undefined, false, false, weakDims.length ? weakDims : undefined, guardSummary, behaviorEvidence)
     } catch (error) {
       signal.throwIfAborted()
       if(this.state(agent).jobId!==state.jobId)throw this.blocked('任务实例已改变，旧评审结果未发布。')
@@ -1104,9 +1393,11 @@ export class CompletionReviews extends Service {
       gap: passed ? 'none' : 'partial', criticalSatisfied: self.criticalSatisfied === true }
     if (passed) {
       // Accepted bytes are re-hashed before any overall pass, including an arbitration.
+      const behaviorEvidence = await this.behaviorGate(agent, state, items, signal)
+      if (behaviorEvidence === null) return
       await this.ctx.longTasks.verifyChanges(agent, signal)
       this.ctx.longTasks.assertUnchanged(agent)
-      this.record(agent, 'overall', items, score, 'passed', [], null, self.candidate, borderline.fingerprint, false, true)
+      this.record(agent, 'overall', items, score, 'passed', [], null, self.candidate, borderline.fingerprint, false, true, undefined, undefined, behaviorEvidence)
       this.ctx.longTasks.completed(agent)
       return
     }
@@ -1129,7 +1420,7 @@ export class CompletionReviews extends Service {
     const blocked = stalled || failureCandidate && limit > 0 && state.repairs >= limit
     const failure = stalled ? 'Repair stalled: the same submitted work and evidence were repeated without progress.'
       : blocked ? 'The configured repair limit was reached.' : error
-    this.record(agent, stage, items, score, blocked ? 'blocked' : failureCandidate ? 'repair' : 'progress', [], failure, undefined, key, stalled, arbitration)
+    this.record(agent, stage, items, score, blocked ? 'blocked' : failureCandidate ? 'repair' : 'progress', [], failure, undefined, key, stalled, arbitration, score ? failedDimensions(score, DIMENSION_FLOOR) : undefined)
     if (blocked) throw this.blocked(failure ?? 'Completion review was blocked.')
     agent.steer(createUserMessage({ source: { kind: 'claude-loop-alignment' }, content: [{ type: 'text', text:
       `[Claude loop next action] ${message}\n`
@@ -1195,14 +1486,23 @@ export class CompletionReviews extends Service {
       'Map the failed overall judgment to affected task IDs or missing tasks using overallRepair. Repair and individually reapprove them before resubmitting.')
     let current = items.find(item => !item.passed)
     // A recorded verdict needs a repaired submission. Stopping to report a gap is not another submission.
-    if (current?.status === 'completed' && current.score === null && state.reviewMode === 'laya') {
+    const priorBorderline = current ? [...state.reviews].reverse().find(r => r.turn === turn && r.stage === 'tasks'
+      && (r.outcome === 'borderline' || !!state.plan?.behaviorContract && r.outcome === 'repair' && r.score === null)
+      && r.assessedTaskIds?.includes(current!.id) && r.items?.some(i => i.id === current!.id && i.fingerprint === current!.fingerprint)) : undefined
+    if (current?.status === 'completed' && current.score === null && state.reviewMode === 'laya' && !priorBorderline) {
       await this.assessItem(agent, current.id, signal)
       state = this.state(agent); items = displayedItems(state, state.threshold)
       current = items.find(item => !item.passed)
     }
-    if (current !== undefined) return this.continueTask(agent, 'tasks', items, null,
-      `Continue current task ${current.id}: ${current.requirement}. Gap: ${current.reason}. `
-      + (state.reviewMode === 'self' ? 'Submit an explicit item selfReview after delivery.' : 'Repair and resubmit this item; other approved items keep their scores.'))
+    if (current !== undefined) {
+      const latestItemRow = current.score === null
+        ? [...state.reviews].reverse().find(r => r.turn === turn && r.stage === 'tasks' && r.assessedTaskIds?.includes(current!.id))?.items?.find(i => i.id === current!.id && i.fingerprint === current!.fingerprint)
+        : undefined
+      const gapText = latestItemRow?.reason ?? current.reason
+      return this.continueTask(agent, 'tasks', items, null,
+        `Continue current task ${current.id}: ${current.requirement}. Gap: ${gapText}. `
+        + (state.reviewMode === 'self' ? 'Submit an explicit item selfReview after delivery.' : 'Repair and resubmit this item; other approved items keep their scores.'))
+    }
     if (state.output.trim() === '' || state.outputIncomplete) return this.continueTask(agent, 'overall', items, null,
       'Provide a complete concise final delivery candidate for overall assessment.')
     if (state.reviewMode === 'self') {
@@ -1211,6 +1511,8 @@ export class CompletionReviews extends Service {
       return this.continueTask(agent, 'overall', items, null,
         'Submit an overall selfReview against the original request, with criticalSatisfied and candidate matching your final answer exactly. Then output that approved candidate.')
     }
+    const behaviorEvidence = await this.behaviorGate(agent, state, items, signal)
+    if (behaviorEvidence === null) return true
     let score: LayaCompletionScore
     try {
       if (state.requirementIncomplete || state.requiresContextInterpretation && state.contextRequirement.trim() === '') {
@@ -1219,9 +1521,10 @@ export class CompletionReviews extends Service {
       const evaluator = this.ctx.longTasks
       agent.session.append('user/message', createUserMessage({ source: { kind: 'laya-assessment-start', form: 'notice',
         summary: 'Independent model: overall assessment', turn }, content: [{ type: 'text', text: '[Independent review] All items passed. Assessing the whole original human requirement.' }] }), { surfaceOp: 'append' })
-      this.ctx.longTasks.attempt(agent,hash({stage:'overall',items:items.map(x=>x.fingerprint),output:state.output}))
+      this.ctx.longTasks.attempt(agent,hash({stage:'overall',items:items.map(x=>x.fingerprint),output:state.output,
+        ...(behaviorEvidence.length ? {contract:state.plan?.behaviorContract} : {})}))
       score = await evaluator.evaluate(agent, {taskType:items.every(item=>item.taskType==='opinion')?'opinion':'execution',requirement: this.judgingRequirement(state), output: state.output, critical: true,
-        evidence: items.every(item=>item.taskType==='opinion')?[]:await this.overallEvidence(agent,state,items,signal) },
+        evidence: items.every(item=>item.taskType==='opinion')?behaviorEvidence:await this.overallEvidence(agent,state,items,signal,behaviorEvidence) },
       AbortSignal.any([signal, AbortSignal.timeout(this.config.layaReviewTimeoutMs.get())]))
     } catch (error) {
       signal.throwIfAborted()
@@ -1241,13 +1544,43 @@ export class CompletionReviews extends Service {
       throw this.blocked(changed ?? 'The accepted plan changed during overall assessment; reapprove affected tasks first.')
     }
     const failedSignals = gateFailures(score.signals,state.signalGates)
+    const overallWeakDims = failedDimensions(score, DIMENSION_FLOOR)
     if (passes(score, state.threshold, true, DIMENSION_FLOOR, state.signalGates)) {
       await this.ctx.longTasks.before(agent,signal)
+      if (behaviorEvidence.length && await this.behaviorGate(agent, state, items, signal) === null) return true
       // Re-hash accepted deliverables immediately before publishing the pass; the turn-level
       // check may be stale by the time the judge returns.
       await this.ctx.longTasks.verifyChanges(agent,signal)
       this.ctx.longTasks.assertUnchanged(agent)
-      this.record(agent, 'overall', items, score, 'passed', [])
+      const jobNow = this.ctx.longTasks.state(agent.session)
+      if (!items.every(item => item.taskType === 'opinion') && jobNow.testGuard !== 'off') {
+        const overallGuard = await evaluateTestGuard({
+          mode: jobNow.testGuard,
+          cwd: jobNow.cwd,
+          baselineCommit: jobNow.baselineCommit,
+          since: jobNow.startedAt,
+          declaredEdits: state.tasks.flatMap(t => t.testEdits ?? []),
+          writes: state.writes,
+          editedPaths: state.editedPaths,
+          citedReceipts: [],
+          checkLines: [],
+          skipBaselines: state.skipBaselines,
+          signal,
+        })
+        const overallGuardSummary: TestGuardSummary = {
+          mode: overallGuard.mode, addedTests: overallGuard.addedTests, declaredEdits: overallGuard.declaredEdits,
+          undeclaredEdits: overallGuard.undeclaredEdits, weakening: overallGuard.weakening, skipDeltas: overallGuard.skipDeltas,
+          decision: overallGuard.decision, reason: overallGuard.reason,
+        }
+        if (overallGuard.decision === 'blocked') {
+          this.ctx.longTasks.verdict(agent, false)
+          return this.continueTask(agent, 'overall', items, score, overallGuard.reason, overallGuard.reason)
+        }
+        this.record(agent, 'overall', items, score, 'passed', [], null, undefined, undefined, false, false, undefined, overallGuardSummary, behaviorEvidence)
+        this.ctx.longTasks.completed(agent)
+        return false
+      }
+      this.record(agent, 'overall', items, score, 'passed', [], null, undefined, undefined, false, false, undefined, undefined, behaviorEvidence)
       this.ctx.longTasks.completed(agent)
       return false
     }
@@ -1256,14 +1589,19 @@ export class CompletionReviews extends Service {
     const job = this.ctx.longTasks.state(agent.session), margin = job.reviewerArbitration ? job.reviewerArbitrationMargin : 0
     const rate = score.rate * 100, boundaryFailure = score.criticalSatisfied !== true || rate < state.threshold
     if (!failedSignals.length && boundaryFailure && inBorderlineBand({ rate, threshold: state.threshold, margin })) {
-      this.record(agent, 'overall', items, score, 'borderline', [], null, state.output, this.arbitrationKey(state))
+      this.record(agent, 'overall', items, score, 'borderline', [], null, state.output, this.arbitrationKey(state), false, false, overallWeakDims.length ? overallWeakDims : undefined, undefined, behaviorEvidence)
       return this.continueTask(agent, 'overall', items, null,
         `Overall completion ${(score.rate * 100).toFixed(1)}% is inside the ±${margin} point boundary band around the ${state.threshold}% threshold. `
         + 'Before repairing, submit one primary-model arbitration through loop_tasks.selfReview: {stage:"overall", rate (0–100), criticalSatisfied, reason (at most 1000 characters, citing real verified evidence), candidate exactly equal to your final answer, arbitration:true}. '
         + 'It passes only when rate reaches the threshold and every mandatory criterion is confirmed; otherwise the candidate counts as failed and returns to the normal repair path. Each candidate/evidence set can be arbitrated only once.')
     }
     this.ctx.longTasks.verdict(agent,false)
+    const gapSummary = failedSignals.length && passes(score,state.threshold,true)
+      ? signalRepairHint(failedSignals)
+      : overallWeakDims.length > 0
+      ? formatFailedDimensionsHint(overallWeakDims)
+      : gaps[score.gap ?? 'none']
     return this.continueTask(agent, 'overall', items, score,
-      `Overall gap: ${failedSignals.length && passes(score,state.threshold,true) ? signalRepairHint(failedSignals) : gaps[score.gap ?? 'none']}. Analyze the original scope, identify affected task IDs or append missing tasks through overallRepair, then repair and reapprove those items.`)
+      `Overall gap: ${gapSummary}. Analyze the original scope, identify affected task IDs or append missing tasks through overallRepair, then repair and reapprove those items.`)
   }
 }

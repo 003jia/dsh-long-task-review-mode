@@ -13,6 +13,7 @@ export declare const inject: string[];
 export interface Config {
     reviewerSignals: Volatile<SignalMode>;
     reviewerSignalGates: Volatile<Record<string, number>>;
+    testGuard: Volatile<SignalMode>;
     independentReview: Volatile<boolean>;
     nonCodingMode: Volatile<'direct' | 'selfCheck' | 'independent'>;
     reviewer: Volatile<ReviewerSelection>;
@@ -37,6 +38,7 @@ export interface Config {
 export declare const Config: schema<Schemastery.ObjectS<NoInfer<{
     reviewerSignals: schema<"off" | "observe" | "gate", "off" | "observe" | "gate", "volatile-defined">;
     reviewerSignalGates: schema<NoInfer<import("@deepseek-ai/cosmokit").Dict<number, string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<number, string>>, "volatile-defined">;
+    testGuard: schema<"off" | "observe" | "gate", "off" | "observe" | "gate", "volatile-defined">;
     independentReview: schema<boolean, boolean, "volatile-defined">;
     nonCodingMode: schema<"direct" | "selfCheck" | "independent", "direct" | "selfCheck" | "independent", "volatile-defined">;
     reviewer: schema<NoInfer<Schemastery.ObjectS<NoInfer<{
@@ -136,6 +138,7 @@ export declare const Config: schema<Schemastery.ObjectS<NoInfer<{
 }>>, Schemastery.ObjectT<NoInfer<{
     reviewerSignals: schema<"off" | "observe" | "gate", "off" | "observe" | "gate", "volatile-defined">;
     reviewerSignalGates: schema<NoInfer<import("@deepseek-ai/cosmokit").Dict<number, string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<number, string>>, "volatile-defined">;
+    testGuard: schema<"off" | "observe" | "gate", "off" | "observe" | "gate", "volatile-defined">;
     independentReview: schema<boolean, boolean, "volatile-defined">;
     nonCodingMode: schema<"direct" | "selfCheck" | "independent", "direct" | "selfCheck" | "independent", "volatile-defined">;
     reviewer: schema<NoInfer<Schemastery.ObjectS<NoInfer<{

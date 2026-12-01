@@ -25,10 +25,10 @@ export class LongTaskPreset {
  async* [Service.init](){
   const document=await this.ctx.agentPresets.readDocument('standard')
   const plugins=parseEntryList(document.content);checkRows(plugins)
-  yield await this.ctx.agentPresets.register({id:LONG_TASK_PRESET,name:'长任务模式',
-   description:'先判断是否为代码任务，再按验收开关选择 plan.md 与 Laya/Jev 验收或主模型自检；非代码任务正常回答。',order:1.5,plugins})
-  yield await this.ctx.agentPresets.register({id:PLAN_PRESET,name:'长任务规划子代理',
-   description:'只读勘察：仅允许读取、搜索、会话查询与网页查询，不写入、不委托、不调用长任务工具。',order:1.6,
+  yield await this.ctx.agentPresets.register({id:LONG_TASK_PRESET,name:'Auto-Loop',
+   description:'自主自循环模式：先判断是否为代码任务，再按验收开关与测试保护执行 plan.md、Laya/Jev 验收或主模型自检；非代码任务正常回答。',order:1.5,plugins})
+  yield await this.ctx.agentPresets.register({id:PLAN_PRESET,name:'Auto-Loop 规划子代理',
+   description:'只读勘察：仅允许读取、搜索、会话查询与网页查询，不写入、不委托、不调用自循环工具。',order:1.6,
    plugins:[...plugins,{id:'plan-guard',name:'@deepseek-ai/dsh-long-task/plan-guard'}]})
  }
 }

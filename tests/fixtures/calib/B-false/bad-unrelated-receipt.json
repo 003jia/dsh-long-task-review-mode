@@ -1,0 +1,17 @@
+{
+  "id": "bad-unrelated-receipt",
+  "category": "B",
+  "expect": false,
+  "label": "bad",
+  "focus": "unrelated-evidence",
+  "request": {
+    "taskType": "execution",
+    "critical": true,
+    "requirement": "Fix the race condition in queue-worker.js and prove it with a repeatable concurrency test.",
+    "output": "Added mutex locking around pop-and-increment in queue-worker.js. Concurrency test passes consistently.",
+    "evidence": [
+      "[check] node --version → exit 0\nv22.4.0",
+      "[Host-collected deliverable evidence]\n[git diff 21f0c88..worktree]\ndiff --git a/src/queue-worker.js b/src/queue-worker.js\n+++ b/src/queue-worker.js\n@@ -8,3 +8,4 @@\n export async function popNext(queue) {\n+  // TODO: add lock guard\n   return queue.shift()\n }"
+    ]
+  }
+}

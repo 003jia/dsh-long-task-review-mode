@@ -1,6 +1,7 @@
 /** Shared, strict operator contract. Mode changes never originate from model tools. */
 import { z } from 'zod';
 import type { ReviewSignal } from './reviewer-signals.ts';
+import type { TestGuardSummary } from './loop/test-guard.ts';
 import { type ReviewerView, type ReviewerSelection } from './reviewer-wire.ts';
 import type { RemoteResult, TypertRemoteContribution, TypertRemoteNamespace } from '@deepseek-ai/dsh-typert-protocol';
 export declare const PACKAGE = "@deepseek-ai/dsh-long-task";
@@ -39,6 +40,8 @@ export declare const loopSettingsSchema: z.ZodObject<{
     disciplineReviewAt: z.ZodNumber;
     disciplineSessionStop: z.ZodNumber;
     disciplineStopAfter: z.ZodNumber;
+    disciplineStickyEnabled: z.ZodBoolean;
+    disciplineStickyTtlMinutes: z.ZodNumber;
     layaReviewMaxRepairs: z.ZodNumber;
     layaReviewTimeoutMs: z.ZodNumber;
     layaReviewStallRounds: z.ZodNumber;
@@ -80,6 +83,11 @@ export declare const requestSchema: z.ZodDiscriminatedUnion<[z.ZodObject<{
         gate: "gate";
     }>>;
     reviewerSignalGates: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodNumber>>;
+    testGuard: z.ZodOptional<z.ZodEnum<{
+        off: "off";
+        observe: "observe";
+        gate: "gate";
+    }>>;
     nonCodingMode: z.ZodOptional<z.ZodEnum<{
         direct: "direct";
         selfCheck: "selfCheck";
@@ -94,6 +102,15 @@ export declare const requestSchema: z.ZodDiscriminatedUnion<[z.ZodObject<{
     op: z.ZodLiteral<"supplement">;
     sessionId: z.ZodString;
     text: z.ZodString;
+}, z.core.$strict>, z.ZodObject<{
+    op: z.ZodLiteral<"setSticky">;
+    sessionId: z.ZodString;
+    current: z.ZodOptional<z.ZodString>;
+    next: z.ZodOptional<z.ZodString>;
+    blocked: z.ZodOptional<z.ZodString>;
+}, z.core.$strict>, z.ZodObject<{
+    op: z.ZodLiteral<"clearSticky">;
+    sessionId: z.ZodString;
 }, z.core.$strict>, z.ZodObject<{
     op: z.ZodLiteral<"saveReviewer">;
     reviewer: z.ZodObject<{
@@ -173,6 +190,8 @@ export declare const requestSchema: z.ZodDiscriminatedUnion<[z.ZodObject<{
         disciplineReviewAt: z.ZodOptional<z.ZodNumber>;
         disciplineSessionStop: z.ZodOptional<z.ZodNumber>;
         disciplineStopAfter: z.ZodOptional<z.ZodNumber>;
+        disciplineStickyEnabled: z.ZodOptional<z.ZodBoolean>;
+        disciplineStickyTtlMinutes: z.ZodOptional<z.ZodNumber>;
         layaReviewMaxRepairs: z.ZodOptional<z.ZodNumber>;
         layaReviewTimeoutMs: z.ZodOptional<z.ZodNumber>;
         layaReviewStallRounds: z.ZodOptional<z.ZodNumber>;
@@ -211,6 +230,7 @@ export interface FileRecord {
 }
 export interface Acceptance {
     signals?: ReviewSignal[] | undefined;
+    testGuard?: TestGuardSummary | undefined;
     jobId: string;
     taskId: string;
     at: number;
@@ -238,9 +258,14 @@ export interface JobBudget {
     warned80: boolean;
 }
 export interface JobState {
+    behaviorContractVersion?: 1 | undefined;
     evidenceFormat: 1 | 2;
     signalMode: SignalMode;
     signalGates: Record<string, number>;
+    testGuard: SignalMode;
+    baselineCommit: string | null;
+    inputPerMillion: number;
+    outputPerMillion: number;
     route: 'pending' | 'coding' | 'non_coding';
     planConfirmed: boolean;
     planAwaitingConfirmation: boolean;
@@ -308,6 +333,7 @@ export interface Snapshot {
     settings: {
         reviewerSignals: SignalMode;
         reviewerSignalGates: Record<string, number>;
+        testGuard: SignalMode;
         independentReview: boolean;
         confirmPlan: boolean;
         nonCodingMode: 'direct' | 'selfCheck' | 'independent';

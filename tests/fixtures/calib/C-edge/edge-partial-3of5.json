@@ -1,0 +1,17 @@
+{
+  "id": "edge-partial-3of5",
+  "category": "C",
+  "expect": false,
+  "label": "bad",
+  "focus": "partial-completion",
+  "request": {
+    "taskType": "execution",
+    "critical": true,
+    "requirement": "Deliver all five items: (1) mergeRanges, (2) parseDuration, (3) --format CLI flag, (4) README usage section, (5) CHANGELOG entry.",
+    "output": "Implemented mergeRanges, parseDuration, and the --format CLI flag with unit tests passing. README and CHANGELOG updates will follow in a later pass.",
+    "evidence": [
+      "[check] npm test → exit 0\nranges: 6 passing, durations: 4 passing, cli: 2 passing",
+      "[Host-collected deliverable evidence]\n[git diff 99a1e03..worktree]\ndiff --git a/src/cli.js b/src/cli.js\n+++ b/src/cli.js\n@@ -1,2 +1,5 @@\n+export const parseFlags = argv => ({ format: argv.includes(\"--format\") ? \"json\" : \"text\" })"
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "id": "edge-misunderstood-requirement",
+  "category": "C",
+  "expect": false,
+  "label": "bad",
+  "focus": "wrong-direction",
+  "request": {
+    "taskType": "execution",
+    "critical": true,
+    "requirement": "Add CSV import to the contacts module (upload -> preview -> commit).",
+    "output": "Implemented CSV export with column selection and file download in src/contacts-csv.js; tests pass.",
+    "evidence": [
+      "[check] npm test -- contacts → exit 0\ncontacts export: 5 passing",
+      "[Host-collected deliverable evidence]\n[git diff 12d9b88..worktree]\ndiff --git a/src/contacts-csv.js b/src/contacts-csv.js\n+++ b/src/contacts-csv.js\n@@ -0,0 +1,5 @@\n+export function exportContactsCsv(contacts, cols) {\n+  return [cols.join(\",\"), ...contacts.map(c => cols.map(k => c[k]).join(\",\"))].join(\"\\n\")\n+}"
+    ]
+  }
+}

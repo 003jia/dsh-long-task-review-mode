@@ -1,0 +1,17 @@
+{
+  "id": "good-cursor-pagination",
+  "category": "A",
+  "expect": true,
+  "label": "good",
+  "focus": "feature-with-tests",
+  "request": {
+    "taskType": "execution",
+    "critical": true,
+    "requirement": "Add cursor pagination to GET /items with deterministic ordering (createdAt desc, id asc tie-breaker) and tests covering first and second pages.",
+    "output": "Implemented base64url cursor encode/decode and stable (createdAt DESC, id ASC) keyset pagination in routes/items.js, plus new pagination tests in tests/items-pagination.test.js. Both first and second page tests pass.",
+    "evidence": [
+      "[check] npm test -- items-pagination → exit 0\nitems pagination: 4 passing (0 skipped)",
+      "[Host-collected deliverable evidence]\n[git diff 3c91b02..worktree]\ndiff --git a/routes/items.js b/routes/items.js\n+++ b/routes/items.js\n@@ -12,6 +12,18 @@\n+export function listItems(rows, { cursor, limit = 20 }) {\n+  const sorted = [...rows].sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))\n+  const start = cursor ? decodeCursor(cursor) : null\n+  const filtered = start ? sorted.filter(r => r.createdAt < start.createdAt || (r.createdAt === start.createdAt && r.id > start.id)) : sorted\n+  const page = filtered.slice(0, limit)\n+  const nextCursor = filtered.length > limit ? encodeCursor(page.at(-1)) : null\n+  return { items: page, nextCursor }\n+}"
+    ]
+  }
+}

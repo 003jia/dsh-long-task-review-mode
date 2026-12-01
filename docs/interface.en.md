@@ -1,7 +1,6 @@
 # Interface tour for 0.5.0
 
-**v0.6.2** adds reviewer signals under Settings → Long Task Mode → Model Review. With Observe enabled, item and overall signals appear in the cockpit and exported reports. The screenshots below show the 0.5.0 example.
-
+The chat mode and header entry are named Auto-Loop in v0.7.1. The screenshots below use the v0.5.0 interface.
 
 There are two items in this plan. The first has passed. Where does the second stand? [中文](interface.md) · [Hands-on example](examples/two-modules/README.en.md)
 
@@ -27,4 +26,4 @@ Open the header menu and choose **Add requirement**. Here the parser must reject
 | Paused or blocked | Read the reason. Use **Extend budget** if a limit needs increasing. After addressing the cause, click **Continue** in the original chat. |
 | Completed | Read the overall verdict in the sidebar. Choose **Export acceptance report** in the header menu to download a Markdown record. |
 
-These images use the components shipped in 0.5.0 with public example data. The default independent reviewer is local Laya. Enable and connect it under **Settings → Long Task Mode → Model acceptance**. New jobs can also use Jev, a read-only subagent or primary-model self-review. [Workflow and settings](workflow.en.md) · [Project home](../README.en.md)
+These images use the components shipped in 0.5.0 with public example data. The default independent reviewer is local Laya. Enable and connect it under **Settings → Auto-Loop → Model acceptance**. New jobs can also use Jev, a read-only subagent or primary-model self-review. [Workflow and settings](workflow.en.md) · [Project home](../README.en.md)

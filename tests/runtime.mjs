@@ -1,3 +1,4 @@
+import {fileContentCheck,fixtureCheckServices} from './support/fixture-contract.mjs'
 /** Installed rc.3 Loader, sessions, projections, gateway, tools, filesystem and persistence. Only inference is scripted. */
 import {formalRequire,nativeExecutorPackages} from './formal-imports.mjs'
 import assert from 'node:assert/strict'
@@ -41,11 +42,11 @@ const run=async args=>{if(ctx.longTasks.state(active.session).route==='pending'&
 const deny=async args=>{const r=await tools('loop_tasks',{view:'full',...args});assert.equal(r.result.isError,true,r.text);return r.text}
 const owner=async id=>{const h=await ctx.agents.create({sessionId:id,meta:{cwd:root},agentOptions:{provider:'fixture',model:'no-network'}});handles.push(h);active=h.agent;void active.runMaintenance(s=>new Promise(r=>s.addEventListener('abort',r,{once:true})));return active}
 const user=(agent,turn,text)=>{agent.session.append('turn/start',{turn});agent.session.append('user/message',createUserMessage({source:{kind:'user'},content:[{type:'text',text}]}),{surfaceOp:'append'})}
-const plan=(count=8)=>({format:'claude-loop-plan/v1',revision:1,goal:'Create and verify fixture artifacts',scope:'Only fixture files',tasks:Array.from({length:count},(_,i)=>({id:'T'+String(i+1).padStart(2,'0'),title:'Artifact '+(i+1),requirement:'Deliver the specified fixture file.',deliverables:['Verified file'],evidence:['Real execution receipt'],dependsOn:i?['T'+String(i).padStart(2,'0')]:[],affectedPaths:['artifact'+(i+1)+'.txt'],critical:true})),exceptions:{recoverable:'Repair current item',revisePlan:'Record reason and affected IDs',blocked:'Pause with cause'},changes:[]})
+const plan=(count=8,requirement='Create one fixture')=>({format:'claude-loop-plan/v1',revision:1,goal:'Create and verify fixture artifacts',scope:'Only fixture files',tasks:Array.from({length:count},(_,i)=>({id:'T'+String(i+1).padStart(2,'0'),title:'Artifact '+(i+1),requirement:'Deliver the specified fixture file.',deliverables:['Verified file'],evidence:['Real execution receipt'],dependsOn:i?['T'+String(i).padStart(2,'0')]:[],affectedPaths:['artifact'+(i+1)+'.txt'],behaviorChecks:fileContentCheck(root,requirement,'artifact'+(i+1)+'.txt','verified-'+(i+1)),critical:true})),exceptions:{recoverable:'Repair current item',revisePlan:'Record reason and affected IDs',blocked:'Pause with cause'},changes:[]})
 try{
  await ctx.plugin(await load('cordis-plugin-loader')).await();ctx.loader.builtins.group=await load('cordis-plugin-group');ctx.loader.builtins.include=await load('cordis-plugin-include')
  const rows=['dsh-llm','dsh-session','dsh-session-projection','dsh-system-prompt','dsh-tools',...nativeExecutorPackages,'dsh-agent','dsh-agent-loop','dsh-typert-registry','dsh-api-remote-access','dsh-api-gateway'].map((name,i)=>({id:'core-'+i,name:'@deepseek-ai/'+name,...name==='dsh-agent-loop'?{config:{agents:[]}}:{}}))
- rows.push({id:'credentials',name:'@deepseek-ai/dsh-credentials-local',config:{dshHome:join(root,'home'),watch:false}},{id:'editor',name:'@deepseek-ai/dsh-config-editor'},{id:'settings',name:'@deepseek-ai/dsh-settings'},
+ rows.push(...fixtureCheckServices(ctx,root,Array.from({length:8},(_,i)=>'verify-artifact'+(i+1)+'.txt.test.mjs'),['grep -q verified-1 artifact1.txt','exit 1']),{id:'credentials',name:'@deepseek-ai/dsh-credentials-local',config:{dshHome:join(root,'home'),watch:false}},{id:'editor',name:'@deepseek-ai/dsh-config-editor'},{id:'settings',name:'@deepseek-ai/dsh-settings'},
  {id:'persistence',name:'@deepseek-ai/dsh-session-persistence-jsonl',config:{root:join(root,'sessions'),compression:'none'}},
  {id:'fs',name:'@deepseek-ai/dsh-fs-local',config:{cwd:root}}, {id:'meter',name:'@deepseek-ai/dsh-token-meter'},
  {id:'compaction',name:'@deepseek-ai/dsh-compaction-basic',config:{auto:false,summarizationProvider:'summary',summarizationModel:'no-network',maxTokens:512}},
@@ -112,13 +113,13 @@ try{
  checks.push('Real Loader and strict Gateway mode dispatch; ordinary chat skips routing and grading')
  // User enabled mode after creating the session, before entering the long-task requirement.
  user(a,1,'Create eight fixture files')
- const doc=plan();writeFileSync(join(root,'plan.md'),'```json\n'+JSON.stringify(doc)+'\n```\n')
+ const doc=plan(8,'Create eight fixture files');writeFileSync(join(root,'plan.md'),'```json\n'+JSON.stringify(doc)+'\n```\n')
  await run({planPath:'plan.md'})
  // Plan repair guard: an accepted plan exists, but the current file is revision:2 without the
  // required change history. Direct write/edit of plan.md must stay admissible while other
  // writes and bash remain blocked by the invalid-plan error.
  {
-  const g=await owner('plan-guard');await service.request({op:'long',sessionId:g.id});user(g,0,'Create one fixture')
+  const g=await owner('plan-guard');await service.request({op:'long',sessionId:g.id});user(g,0,'Create eight fixture files')
   const valid='```json\n'+JSON.stringify(doc)+'\n```\n',invalid={...doc,revision:2,changes:[]}
   await tools('loop_tasks',{kind:'coding',reason:'Fixture code implementation request'},g)
   await tools('loop_tasks',{view:'full',planPath:'plan.md'},g)
@@ -148,7 +149,7 @@ try{
   checks.push('With revision:2 and changes:[], write/edit of plan.md via file_path are admitted while other writes and bash stay blocked')
  }
  ctx.tools.register(defineTool({name:'fixture_execute',description:'Create a fixture',parameters:{i:{type:'integer',required:true}},output:{schema:{type:'string'},render:(_a,v)=>[{type:'text',text:v}]},execute:args=>{writeFileSync(join(root,'artifact'+args.i+'.txt'),'verified-'+args.i);return 'Verified artifact '+args.i}}))
- for(let i=1;i<=7;i++){const receipt=await tools('fixture_execute',{i});await run({taskUpdate:{id:'T'+String(i).padStart(2,'0'),status:'completed',result:'Delivered artifact '+i,evidenceIds:[String(receipt.event.seq)]}})}
+ for(let i=1;i<=7;i++){const receipt=await tools('fixture_execute',{i});const result=await run({taskUpdate:{id:'T'+String(i).padStart(2,'0'),status:'completed',result:'Delivered artifact '+i,evidenceIds:[String(receipt.event.seq)]}});assert.equal(service.state(a.session).acceptances.length,i,JSON.stringify(result.assessment?.items?.find(x=>x.id==='T'+String(i).padStart(2,'0'))))}
  let before=await run({}),job=service.state(a.session);assert.equal(job.acceptances.length,7);const jobId=job.jobId;const originals=JSON.stringify(before.tasks.slice(0,7))
  await deny({kind:'non_coding',reason:'Attempt to skip the remaining code task'});await service.request({op:'saveReviewPolicy',enabled:false});assert.equal(service.state(a.session).reviewEnabled,true);await deny({selfReview:{stage:'tasks',taskId:'T08',rate:100,reason:'Attempt self-review bypass',criticalSatisfied:true}});await service.request({op:'saveReviewPolicy',enabled:true})
  const corrupt=structuredClone(before.tasks);corrupt[0].result='see report';await deny({tasks:corrupt});assert.equal(JSON.stringify((await run({})).tasks.slice(0,7)),originals)
@@ -275,13 +276,13 @@ try{
  try {await assert.rejects(snapshotRepo,/越过工作目录|越界/)} finally {rmSync(escaped)}
  checks.push('Repository-wide acceptance handles a 53 MB Git pack, a 17 MiB deliverable and over 512 entries; repacking is stable and actual file or tag changes invalidate it')
  // Pure analysis uses actual content, not fabricated execution receipts.
- const d=await owner('opinion-d');await service.request({op:'long',sessionId:d.id});user(d,0,'Analyze a reasoning question');const opinion=plan(2);opinion.tasks[0].taskType='opinion';opinion.tasks[0].affectedPaths=[];writeFileSync(join(root,'plan.md'),'```json\n'+JSON.stringify(opinion)+'\n```\n');await run({planPath:'plan.md'});await run({taskUpdate:{id:'T01',status:'completed',result:'A justified analysis with concrete examples.',evidenceIds:[]}});assert.equal(service.state(d.session).acceptances.length,1)
+ const d=await owner('opinion-d');await service.request({op:'long',sessionId:d.id});user(d,0,'Analyze a reasoning question and create a fixture file');const opinion=plan(2,'create a fixture file');delete opinion.tasks[0].behaviorChecks;opinion.tasks[0].reviewOnlyReason='The reasoning explanation needs qualitative review.';opinion.tasks[0].taskType='opinion';opinion.tasks[0].affectedPaths=[];writeFileSync(join(root,'plan.md'),'```json\n'+JSON.stringify(opinion)+'\n```\n');await run({planPath:'plan.md'});await run({taskUpdate:{id:'T01',status:'completed',result:'A justified analysis with concrete examples.',evidenceIds:[]}});assert.equal(service.state(d.session).acceptances.length,1)
  checks.push('Opinion tasks accept content without invented execution receipts')
  const e=await owner('unavailable-e');await service.request({op:'long',sessionId:e.id});user(e,0,'Create one fixture');writeFileSync(join(root,'plan.md'),'```json\n'+JSON.stringify(plan(1))+'\n```\n');await run({planPath:'plan.md'});const eReceipt=await tools('fixture_execute',{i:1});const evaluate=internal.evaluateCompletion;internal.evaluateCompletion=async()=>{throw Error('Fixture Laya disconnected')}
  await deny({taskUpdate:{id:'T01',status:'completed',result:'Delivered 1',evidenceIds:[String(eReceipt.event.seq)]}});assert.equal(service.state(e.session).phase,'blocked');assert.equal(service.state(e.session).acceptances.length,0);internal.evaluateCompletion=evaluate
  checks.push('Unavailable Laya blocks explicitly without zero scores or primary-model fallback')
  // A scoring race cannot publish approval against modified bytes.
- const f=await owner('racing-f');await service.request({op:'long',sessionId:f.id});user(f,0,'Create one fixture');writeFileSync(join(root,'plan.md'),'```json\n'+JSON.stringify(plan(1))+'\n```\n');await run({planPath:'plan.md'});const fReceipt=await tools('fixture_execute',{i:1});afterEvaluation=()=>writeFileSync(join(root,'artifact1.txt'),'changed during grading')
+ const f=await owner('racing-f');await service.request({op:'long',sessionId:f.id});user(f,0,'Create one fixture');const racePlan=plan(1);racePlan.tasks[0].affectedPaths.push('fixture-metadata.txt');writeFileSync(join(root,'fixture-metadata.txt'),'original');writeFileSync(join(root,'plan.md'),'```json\n'+JSON.stringify(racePlan)+'\n```\n');await run({planPath:'plan.md'});const fReceipt=await tools('fixture_execute',{i:1});afterEvaluation=()=>writeFileSync(join(root,'fixture-metadata.txt'),'changed during grading')
  await deny({taskUpdate:{id:'T01',status:'completed',result:'Delivered 1',evidenceIds:[String(fReceipt.event.seq)]}});assert.equal(service.state(f.session).acceptances.length,0)
  checks.push('Artifact changes during Laya await prevent publishing a stale acceptance')
  active=a
@@ -311,7 +312,7 @@ try{
  await service.request({op:'saveLoop',loop:{...loopSnap.loop,scope:'long'}})
  checks.push('Loop scope confines snip, plan_agent and loop budgets to long-task sessions by default; the all-sessions scope restores them')
  ctx.tools.register(defineTool({name:'write',description:'Write the isolated plan',parameters:{path:{type:'string',required:true},content:{type:'string',required:true}},output:{schema:{type:'string'},render:(_a,v)=>[{type:'text',text:v}]},execute:args=>{assert.equal(args.path,'plan.md');writeFileSync(join(root,args.path),args.content);return 'Saved plan.md'}}))
- let liveStep=0;const livePlan=plan(2)
+ let liveStep=0;const livePlan=plan(2,'创建两个验证文件')
  const publicSteps = new Map([[1, '我会先写入两项实施计划。'], [2, '计划文件已写入，接下来核对并导入两项任务。']])
  const progressEvents = []
  const offProgress = ctx.on('session/event', (session, event) => {
@@ -361,7 +362,7 @@ try{
  }
  ctx.llm.registerAdapter(['live'],new Live())
  const liveToolErrors=[];ctx.on('session/event',(s,e)=>{if(s.id==='live-long'&&e.type==='tool/result'&&e.data.message.isError)liveToolErrors.push(e.data.message)})
- const live=await ctx.agents.create({sessionId:'live-long',meta:{cwd:root},agentOptions:{provider:'live',model:'scripted'}});handles.push(live);await service.request({op:'long',sessionId:live.agent.id});await service.request({op:'pause',sessionId:live.agent.id});const liveDone=finished(live.agent);live.agent.followup(createUserMessage({source:{kind:'user'},content:[{type:'text',text:'继续'}]}));const liveEnd=await liveDone;await live.agent.whenIdle();assert.equal(liveEnd.kind,'completed');assert.equal(liveStep,10);assert.deepEqual(liveToolErrors,[]);assert.equal(service.state(live.agent.session).phase,'done');assert.equal(service.state(live.agent.session).acceptances.length,2)
+ const live=await ctx.agents.create({sessionId:'live-long',meta:{cwd:root},agentOptions:{provider:'live',model:'scripted'}});handles.push(live);await service.request({op:'long',sessionId:live.agent.id});await service.request({op:'pause',sessionId:live.agent.id});const liveDone=finished(live.agent);live.agent.followup(createUserMessage({source:{kind:'user'},content:[{type:'text',text:'继续创建两个验证文件'}]}));const liveEnd=await liveDone;await live.agent.whenIdle();assert.equal(liveEnd.kind,'completed');assert.equal(liveStep,10);assert.deepEqual(liveToolErrors,[]);assert.equal(service.state(live.agent.session).phase,'done');assert.equal(service.state(live.agent.session).acceptances.length,2)
  checks.push('Actual long-task Agent resumes the same paused job from an explicit user continue message and executes plan import, two item grades and final acceptance')
  offProgress()
  const sourceFor=n=>progressEvents.find(event=>event.type==='assistant/message'&&event.data.message.content.some(block=>block.type==='tool-call'&&block.id==='live-'+n+'-0'))
@@ -385,6 +386,7 @@ try{
  handles.push(menuOwner)
  const menuAgent=menuOwner.agent
  const menuJob=(await service.request({op:'long',sessionId:menuAgent.id})).job.jobId
+ user(menuAgent,0,'创建两个验证文件');menuAgent.session.append('turn/end',{turn:0,reason:{kind:'aborted'}})
  await service.request({op:'pause',sessionId:menuAgent.id})
  await assert.rejects(service.request({op:'resumeTurn',sessionId:menuAgent.id,jobId:'stale-job'}),/任务已变更/)
  let menuTurns=0
@@ -457,7 +459,7 @@ try{
      assert.equal(service.state(ownerWithSignals.session).signalMode,mode)
      assert.deepEqual((await service.request({op:'settings'})).settings.reviewerSignalGates,{},'cleared gates persist')
      user(ownerWithSignals,0,'Create and verify the single declared fixture.')
-     writeFileSync(join(root,'plan.md'),'\x60\x60\x60json\n'+JSON.stringify(plan(1))+'\n\x60\x60\x60\n')
+     writeFileSync(join(root,'plan.md'),'\x60\x60\x60json\n'+JSON.stringify(plan(1,'Create and verify the single declared fixture.'))+'\n\x60\x60\x60\n')
      await run({planPath:'plan.md'})
      internal.evaluateCompletion=async request=>{
        assert.equal(request.signals,mode)

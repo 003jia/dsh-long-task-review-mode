@@ -37,6 +37,7 @@ declare function createGroups(editor: SettingsEditor, snapshot: Snapshot, laya: 
         reviewerArbitrationMargin: number;
         reviewerSignals: "off" | "observe" | "gate";
         reviewerSignalGates: Record<string, number>;
+        testGuard: "off" | "observe" | "gate";
     }>;
     delegation: SaveGroup<{
         autoDelegate: boolean;
@@ -78,6 +79,8 @@ declare function createGroups(editor: SettingsEditor, snapshot: Snapshot, laya: 
         disciplineReviewAt: number;
         disciplineSessionStop: number;
         disciplineStopAfter: number;
+        disciplineStickyEnabled: boolean;
+        disciplineStickyTtlMinutes: number;
         layaReviewMaxRepairs: number;
         layaReviewTimeoutMs: number;
         layaReviewStallRounds: number;

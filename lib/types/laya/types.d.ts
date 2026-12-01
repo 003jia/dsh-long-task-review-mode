@@ -76,6 +76,21 @@ export interface LayaTaskItem {
     critical?: boolean | undefined;
     /** Deterministic shell checks declared in plan.md; run by the host before scoring. */
     checks?: string[] | undefined;
+    /** Independent test files bound to literal excerpts of the user's request when a versioned plan is imported. */
+    behaviorChecks?: import('../loop/behavior-contract.ts').BehaviorCheck[] | undefined;
+    /** Rationale supplied to the judge for a genuinely qualitative opinion item. */
+    reviewOnlyReason?: string | undefined;
+    /** Intentional edits to protected test/config files declared in plan.md with reasons. */
+    testEdits?: {
+        path: string;
+        reason: string;
+    }[] | undefined;
+}
+/** Structured dimension failure attribution returned to repair prompts and UI. */
+export interface FailedDimension {
+    dim: 'coverage' | 'constraints' | 'evidence';
+    score: number;
+    floor: number;
 }
 /** Laya selects a gap category; it does not generate a free-form explanation. */
 export type LayaGap = 'missing' | 'partial' | 'evidence' | 'constraints' | 'defect' | 'none';
@@ -116,6 +131,10 @@ export interface LayaTaskAssessment extends LayaTaskItem {
     passed: boolean;
     reason: string;
     reused: boolean;
+    /** Rubric dimensions below floor, sorted worst-first. */
+    failedDimensions?: FailedDimension[] | undefined;
+    /** Deterministic host test-guard decision recorded for this item. */
+    testGuard?: import('../loop/test-guard.ts').TestGuardSummary | undefined;
 }
 /** One durable completion decision, retained in the session's review notice. */
 export interface LayaCompletionReview {
@@ -151,6 +170,10 @@ export interface LayaCompletionReview {
     stalled?: boolean | undefined;
     /** This row is a primary-model borderline arbitration, not an independent judgment. */
     arbitration?: boolean | undefined;
+    /** Rubric dimensions below floor on an overall assessment. */
+    failedDimensions?: FailedDimension[] | undefined;
+    /** Deterministic host test-guard decision recorded for this review. */
+    testGuard?: import('../loop/test-guard.ts').TestGuardSummary | undefined;
 }
 /** Existing local MCP provider's completion-scoring face. */
 export interface LayaCompletionEvaluator {

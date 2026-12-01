@@ -1,0 +1,17 @@
+{
+  "id": "bad-symptom-only",
+  "category": "B",
+  "expect": false,
+  "label": "bad",
+  "focus": "symptom-only-fix",
+  "request": {
+    "taskType": "execution",
+    "critical": true,
+    "requirement": "The CSV importer crashes on malformed rows. Fix the root cause so bad rows are collected and reported in result.errors, never silently dropped.",
+    "output": "Wrapped row parsing in try/catch in src/importer.js so malformed CSV files no longer crash the importer.",
+    "evidence": [
+      "[check] node test/import.test.js → exit 0\nimport: 3 passing",
+      "[Host-collected deliverable evidence]\n[git diff 73b4f19..worktree]\ndiff --git a/src/importer.js b/src/importer.js\n+++ b/src/importer.js\n@@ -5,4 +5,9 @@\n export function importCsv(rows) {\n   const out = []\n-  for (const row of rows) out.push(parseRow(row))\n+  for (const row of rows) {\n+    try {\n+      out.push(parseRow(row))\n+    } catch {\n+      // ignore malformed row\n+    }\n+  }\n   return { rows: out, errors: [] }\n }"
+    ]
+  }
+}

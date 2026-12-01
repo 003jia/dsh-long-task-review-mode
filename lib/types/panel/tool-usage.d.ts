@@ -31,8 +31,8 @@ export declare const toolUsageStateSchema: z.ZodObject<{
         status: z.ZodEnum<{
             error: "error";
             success: "success";
-            running: "running";
             interrupted: "interrupted";
+            running: "running";
         }>;
     }, z.core.$strip>>>;
 }, z.core.$strip>;

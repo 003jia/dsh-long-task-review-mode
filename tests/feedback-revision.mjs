@@ -1,3 +1,4 @@
+import {fileContentCheck} from './support/fixture-contract.mjs'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
@@ -7,11 +8,11 @@ const markdown=doc=>'# Plan\n\n```json\n'+JSON.stringify(doc)+'\n```\n'
 
 export async function verifyFeedbackRevision({ctx,root,create,run,call,doc,stateOf}) {
   const agent=await create('feedback-revision'), view=()=>ctx.claudeCompletionReviews.reviewOf(agent.session)
-  const one={...doc.tasks[0],id:'A',affectedPaths:['base.txt'],deliverables:['base.txt']}
-  const two={...one,id:'B',title:'Plain export',affectedPaths:['export.txt'],deliverables:['export.txt'],dependsOn:['A']}
+  const one={...doc.tasks[0],id:'A',behaviorChecks:fileContentCheck(root,'base artifact','base.txt','base'),affectedPaths:['base.txt'],deliverables:['base.txt']}
+  const two={...one,id:'B',behaviorChecks:fileContentCheck(root,'text export','export.txt','plain'),title:'Plain export',affectedPaths:['export.txt'],deliverables:['export.txt'],dependsOn:['A']}
   const original={...doc,goal:'Export the report as plain text',scope:'Base and text export',tasks:[one,two]}
   const revised={...original,revision:2,goal:'Export the report as JSON',scope:'Base and JSON export',
-    tasks:[one,{...two,title:'JSON export',requirement:'Produce valid JSON',affectedPaths:['export.json'],deliverables:['export.json']}],
+    tasks:[one,{...two,behaviorChecks:fileContentCheck(root,'换成 JSON','export.json','{"ok":true}\n'),title:'JSON export',requirement:'Produce valid JSON',affectedPaths:['export.json'],deliverables:['export.json']}],
     changes:[{revision:2,reason:'The human changed the requested export format.',affectedTaskIds:['B']}]}
   const submit=(id,result)=>request=>{
     const receipt=stateOf(request).receipts.filter(r=>r.text.includes('write: OK')).at(-1)
@@ -77,7 +78,7 @@ export async function verifyFeedbackRevision({ctx,root,create,run,call,doc,state
 
   await ctx.longTasks.request({op:'saveReviewPolicy',enabled:true,confirmPlan:true})
   const confirm=await create('feedback-before-plan-confirmation'), confirmState=()=>ctx.longTasks.state(confirm.session)
-  await run(confirm,'Build a report and wait for plan approval.',[
+  await run(confirm,'Build the report exporter with a base artifact and a text export, and wait for plan approval.',[
     call('loop_tasks',{kind:'coding',reason:'Write the exporter.'}),
     call('write',{file_path:'plan.md',content:markdown(original)}),call('loop_tasks',{planPath:'plan.md'}),stop(confirm)
   ],'aborted')

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { type SessionEvent } from '@deepseek-ai/dsh-session';
 import { type JobState } from './wire.ts';
 export declare const jobSchema: z.ZodObject<{
+    behaviorContractVersion: z.ZodOptional<z.ZodLiteral<1>>;
     evidenceFormat: z.ZodDefault<z.ZodUnion<readonly [z.ZodLiteral<1>, z.ZodLiteral<2>]>>;
     signalMode: z.ZodDefault<z.ZodEnum<{
         off: "off";
@@ -9,6 +10,14 @@ export declare const jobSchema: z.ZodObject<{
         gate: "gate";
     }>>;
     signalGates: z.ZodDefault<z.ZodRecord<z.ZodString, z.ZodNumber>>;
+    testGuard: z.ZodDefault<z.ZodEnum<{
+        off: "off";
+        observe: "observe";
+        gate: "gate";
+    }>>;
+    baselineCommit: z.ZodDefault<z.ZodNullable<z.ZodString>>;
+    inputPerMillion: z.ZodDefault<z.ZodNumber>;
+    outputPerMillion: z.ZodDefault<z.ZodNumber>;
     route: z.ZodDefault<z.ZodEnum<{
         pending: "pending";
         coding: "coding";
@@ -63,10 +72,10 @@ export declare const jobSchema: z.ZodObject<{
     jobId: z.ZodNullable<z.ZodString>;
     cwd: z.ZodString;
     phase: z.ZodEnum<{
+        blocked: "blocked";
         idle: "idle";
         active: "active";
         paused: "paused";
-        blocked: "blocked";
         done: "done";
         ended: "ended";
     }>;
@@ -91,6 +100,7 @@ export declare const jobSchema: z.ZodObject<{
         evidenceIds: z.ZodArray<z.ZodString>;
         score: z.ZodNumber;
         signals: z.ZodOptional<z.ZodArray<z.ZodType<import("./reviewer-signals.ts").ReviewSignal, unknown, z.core.$ZodTypeInternals<import("./reviewer-signals.ts").ReviewSignal, unknown>>>>;
+        testGuard: z.ZodOptional<z.ZodType<import("./loop/test-guard.ts").TestGuardSummary, unknown, z.core.$ZodTypeInternals<import("./loop/test-guard.ts").TestGuardSummary, unknown>>>;
         paths: z.ZodArray<z.ZodString>;
         files: z.ZodArray<z.ZodObject<{
             path: z.ZodString;

@@ -23,7 +23,9 @@ import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import {LONG_TASK_PRESET} from './mode-preset.ts'
 import {missingGated} from './reviewer-signals.ts'
 import {guardDenial} from './guard-denial.ts'
-const empty=():JobState=>({evidenceFormat:1,signalMode:'off',signalGates:{},route:'pending',planConfirmed:true,planAwaitingConfirmation:false,routingReason:'',reviewEnabled:true,nonCodingMode:'direct',reviewerArbitration:false,reviewerArbitrationMargin:5,autoDelegate:false,maxDelegates:3,inputTurn:null,implementation:null,reviewer:null,resolvedReviewerModel:null,resumeRequested:false,mode:'ordinary',jobId:null,cwd:'',phase:'idle',reason:'',startedAt:0,elapsedMs:0,activeSince:0,threshold:70,inputTokens:0,outputTokens:0,usageUnknown:false,toolCalls:0,assessments:0,noProgress:0,lastProgress:'',acceptances:[],changes:[],revalidating:[],pendingCalls:[],history:[],budget:null})
+import {captureBaselineCommit} from './loop/test-guard.ts'
+import type {StickyController} from './loop/sticky.ts'
+const empty=():JobState=>({evidenceFormat:1,signalMode:'off',signalGates:{},testGuard:'off',baselineCommit:null,inputPerMillion:0,outputPerMillion:0,route:'pending',planConfirmed:true,planAwaitingConfirmation:false,routingReason:'',reviewEnabled:true,nonCodingMode:'direct',reviewerArbitration:false,reviewerArbitrationMargin:5,autoDelegate:false,maxDelegates:3,inputTurn:null,implementation:null,reviewer:null,resolvedReviewerModel:null,resumeRequested:false,mode:'ordinary',jobId:null,cwd:'',phase:'idle',reason:'',startedAt:0,elapsedMs:0,activeSince:0,threshold:70,inputTokens:0,outputTokens:0,usageUnknown:false,toolCalls:0,assessments:0,noProgress:0,lastProgress:'',acceptances:[],changes:[],revalidating:[],pendingCalls:[],history:[],budget:null})
 const toolBudgetPause='长任务执行预算已达到上限。'
 const toolBudgetDenial='长任务预算已用尽，请调整设置后继续。'
 const pausedToolDenial=(reason:string)=>`长任务已暂停：${reason.replace(/[。.]$/u,'')}。请回复“继续”恢复，或在任务菜单结束任务。`
@@ -49,6 +51,8 @@ export class LongTasks extends TypertRemoteService {
  private verifiedTurn=new WeakMap<Agent,number>()
  private readonly priorPending=new WeakMap<Agent,ReadonlySet<string>>()
  private jobsHandle?:ProjectionHandle<JobState>
+ private sticky?:StickyController
+ attachSticky(sticky:StickyController):void{this.sticky=sticky}
  private readonly manifestCaches=new WeakMap<Session,{jobId:string|null;files:FileDigests}>()
  private manifestCache(session:Session):FileDigests{
   const jobId=this.state(session).jobId, cached=this.manifestCaches.get(session)
@@ -297,12 +301,22 @@ export class LongTasks extends TypertRemoteService {
   this.update(agent.session,{...job,assessments:job.assessments+1,lastProgress:key})
  }
  verdict(agent:Agent,passed:boolean):void{const job=this.state(agent.session);this.update(agent.session,{...job,noProgress:passed?0:job.noProgress+1});if(!passed&&job.noProgress+1>=this.jobLimits(job).noProgress)this.pause(agent,'连续三次或配置次数的修复未通过，已暂停。')}
- completed(agent:Agent):void{const job=this.state(agent.session);this.update(agent.session,{...job,phase:'done',reason:job.route==='non_coding'?(job.nonCodingMode==='direct'?'非代码任务已正常完成。':job.nonCodingMode==='selfCheck'?'非代码任务已完成主模型自检。':'非代码任务已通过独立验收。'):job.reviewEnabled?'全部任务与整体交付均已通过独立验收。':'代码任务已完成主模型自检，未进行独立验收。',elapsedMs:job.elapsedMs+Math.max(0,Date.now()-job.activeSince),activeSince:0})}
+  completed(agent:Agent):void{
+  const job=this.state(agent.session),limits=this.jobLimits(job)
+  const totalTokens=job.inputTokens+job.outputTokens
+  const tokenPct=limits.modelTokens>0?` (${Math.round(totalTokens/limits.modelTokens*100)}%)`:''
+  const inPrice=job.inputPerMillion||this.config.inputPerMillion.get(),outPrice=job.outputPerMillion||this.config.outputPerMillion.get()
+  const costUsed=inPrice>0&&outPrice>0?(job.inputTokens*inPrice+job.outputTokens*outPrice)/1000000:null
+  const costPart=costUsed!==null?(limits.cost>0?` · 费用 ${costUsed.toFixed(4)}/${limits.cost} (${Math.round(costUsed/limits.cost*100)}%)`:` · 费用 ${costUsed.toFixed(4)}`):''
+  const usageNote=`（Token ${totalTokens.toLocaleString('en-US')}/${limits.modelTokens.toLocaleString('en-US')}${tokenPct}${costPart}）`
+  const base=job.route==='non_coding'?(job.nonCodingMode==='direct'?'非代码任务已正常完成。':job.nonCodingMode==='selfCheck'?'非代码任务已完成主模型自检。':'非代码任务已通过独立验收。'):job.reviewEnabled?'全部任务与整体交付均已通过独立验收。':'代码任务已完成主模型自检，未进行独立验收。'
+  this.update(agent.session,{...job,phase:'done',reason:base+usageNote,elapsedMs:job.elapsedMs+Math.max(0,Date.now()-job.activeSince),activeSince:0})
+ }
  async snapshot(id?:string):Promise<Snapshot>{
   const session=id?this.ctx.sessions.get(id as Session['id']):undefined,review=session?this.ctx.get('claudeCompletionReviews')?.reviewOf(session):undefined
   const job=session?this.state(session):null
   const loop=loopSettingsSchema.parse(Object.fromEntries(Object.keys(loopSettingsSchema.shape).map(key=>[key,this.config.loop[key as keyof typeof loopSettingsSchema.shape].get()??null])))
-  return {reviewer:await this.ctx.reviewers.view(),loop,job,laya:{phase:this.ctx.get('layaController')?.status().phase??'disabled',error:this.ctx.get('layaController')?.status().error??null},settings:{reviewerSignals:this.config.reviewerSignals.get(),reviewerSignalGates:this.config.reviewerSignalGates.get(),independentReview:this.config.independentReview.get(),confirmPlan:this.config.loop.confirmPlan.get(),nonCodingMode:this.config.nonCodingMode.get(),reviewerArbitration:this.config.reviewerArbitration.get(),reviewerArbitrationMargin:this.config.reviewerArbitrationMargin.get(),autoDelegate:this.config.autoDelegate.get(),maxDelegates:this.config.maxDelegates.get(),maxModelTokens:this.config.maxModelTokens.get(),maxCost:this.config.maxCost.get(),inputPerMillion:this.config.inputPerMillion.get(),outputPerMillion:this.config.outputPerMillion.get(),threshold:this.config.loop.layaReviewThreshold.get(),noProgressLimit:this.config.noProgressLimit.get(),maxToolCalls:this.config.maxToolCalls.get(),maxAssessments:this.config.maxAssessments.get(),maxMinutes:this.config.maxMinutes.get()},planPath:review?.plan?.path??null,currentTaskId:review?.tasks.find(t=>!review.assessments[t.id]?.passed)?.id??null,tasks:review?.tasks.map(t=>({id:t.id,title:t.title,passed:review.assessments[t.id]?.passed===true}))??[]}
+  return {reviewer:await this.ctx.reviewers.view(),loop,job,laya:{phase:this.ctx.get('layaController')?.status().phase??'disabled',error:this.ctx.get('layaController')?.status().error??null},settings:{reviewerSignals:this.config.reviewerSignals.get(),reviewerSignalGates:this.config.reviewerSignalGates.get(),testGuard:this.config.testGuard.get(),independentReview:this.config.independentReview.get(),confirmPlan:this.config.loop.confirmPlan.get(),nonCodingMode:this.config.nonCodingMode.get(),reviewerArbitration:this.config.reviewerArbitration.get(),reviewerArbitrationMargin:this.config.reviewerArbitrationMargin.get(),autoDelegate:this.config.autoDelegate.get(),maxDelegates:this.config.maxDelegates.get(),maxModelTokens:this.config.maxModelTokens.get(),maxCost:this.config.maxCost.get(),inputPerMillion:this.config.inputPerMillion.get(),outputPerMillion:this.config.outputPerMillion.get(),threshold:this.config.loop.layaReviewThreshold.get(),noProgressLimit:this.config.noProgressLimit.get(),maxToolCalls:this.config.maxToolCalls.get(),maxAssessments:this.config.maxAssessments.get(),maxMinutes:this.config.maxMinutes.get()},planPath:review?.plan?.path??null,currentTaskId:review?.tasks.find(t=>!review.assessments[t.id]?.passed)?.id??null,tasks:review?.tasks.map(t=>({id:t.id,title:t.title,passed:review.assessments[t.id]?.passed===true}))??[]}
  }
  @Remote
  /** Pause a freshly imported plan until the user confirms it. */
@@ -355,6 +369,15 @@ export class LongTasks extends TypertRemoteService {
     await this.ctx.sessions.flush(session)
     return this.snapshot(request.sessionId)
    }
+   if(request.op==='setSticky'||request.op==='clearSticky'){
+    const session=this.ctx.sessions.get(request.sessionId as Session['id'])
+    if(!session||session.header.origin==='subagent')throw new Error('会话不存在或不是主会话。')
+    if(!this.sticky)throw new Error('当前未加载即时贴模块。')
+    if(request.op==='clearSticky')this.sticky.clear(session)
+    else this.sticky.set(session,{current:request.current,next:request.next,blocked:request.blocked},'user')
+    await this.ctx.sessions.flush(session)
+    return this.snapshot(request.sessionId)
+   }
    if(request.op==='saveReviewPolicy'){
     const {op,enabled,confirmPlan,...fields}=request
     const patch={...fields,...(enabled===undefined?{}:{independentReview:enabled})}
@@ -403,8 +426,12 @@ export class LongTasks extends TypertRemoteService {
      const previous = feedback ? this.ctx.get('claudeCompletionReviews')?.reviewOf(session)?.plan?.document : null
      const phase = feedback && job.phase !== 'done' ? 'ended' : job.phase
      const signalMode = this.config.reviewerSignals.get()
-     job = {...empty(), jobId, cwd, startedAt:now, inputTurn, evidenceFormat:2, signalMode,
+     const testGuard = this.config.testGuard.get()
+     const baselineCommit = await captureBaselineCommit(cwd).catch(() => null)
+     job = {...empty(), jobId, cwd, startedAt:now, inputTurn, evidenceFormat:2, behaviorContractVersion:1, signalMode,
       signalGates:signalMode==='gate'?{...this.config.reviewerSignalGates.get()}:{},
+      testGuard, baselineCommit,
+      inputPerMillion:this.config.inputPerMillion.get(), outputPerMillion:this.config.outputPerMillion.get(),
       history:job.jobId ? [...job.history,{jobId:job.jobId,phase,at:now}] : job.history,
       implementation:job.jobId ? {planPath:resolve(cwd,'.dsh','long-task',jobId,'plan.md'),
        analysisScopeHash:previous ? planScopeHash(previous) : null, kind:decision?.kind ?? 'pending', ...(decision?{feedbackId:decision.id}:{})} : null,

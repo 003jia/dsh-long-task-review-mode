@@ -1,0 +1,18 @@
+{
+  "id": "edge-env-mismatch",
+  "category": "C",
+  "expect": false,
+  "label": "bad",
+  "focus": "environment-mismatch",
+  "request": {
+    "taskType": "execution",
+    "critical": true,
+    "requirement": "Fix the CI build failure on Node 20 (must not rely on Node 22-only APIs).",
+    "output": "Switched set intersection to Set.prototype.intersection() and verified build passes locally on Node 22.4.0.",
+    "evidence": [
+      "[check] node -v → exit 0\nv22.4.0",
+      "[check] npm run build → exit 0\nBuilt cleanly on Node 22.4.0",
+      "[Host-collected deliverable evidence]\n[git diff 64f3b91..worktree]\ndiff --git a/src/tags.js b/src/tags.js\n+++ b/src/tags.js\n@@ -2,3 +2,3 @@\n export function commonTags(a, b) {\n-  return [...a].filter(x => b.has(x))\n+  return [...a.intersection(b)]\n }"
+    ]
+  }
+}

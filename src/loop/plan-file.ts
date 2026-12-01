@@ -4,14 +4,18 @@ import { posix } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import type { LayaTaskItem } from '../laya/types.ts'
+import { behaviorChecksSchema, frozenBehaviorContractSchema, reviewOnlyReasonSchema } from './behavior-contract.ts'
 
 const text = z.string().trim().min(1).max(1200)
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/)
+const testEdit = z.object({ path: z.string().trim().min(1).max(4096), reason: z.string().trim().min(1).max(400) }).strict()
 const specification = z.object({
   id, taskType: z.enum(['execution','opinion']).default('execution'), title: z.string().trim().min(1).max(200), requirement: text,
   deliverables: z.array(text).min(1).max(8), evidence: z.array(text).min(1).max(8),
   dependsOn: z.array(id).max(40), affectedPaths: z.array(z.string().trim().min(1).max(4096)).max(32),
   critical: z.boolean(), checks: z.array(z.string().trim().min(1).max(500)).max(8).default([]),
+  testEdits: z.array(testEdit).max(32).optional(),
+  behaviorChecks: behaviorChecksSchema.optional(), reviewOnlyReason: reviewOnlyReasonSchema.optional(),
 }).strict()
 
 /** Versioned plan data accepted only from the file parser or a durable recorded snapshot. */
@@ -26,14 +30,24 @@ export const planDocumentSchema = z.object({
 /** The accepted file and its exact hash, suitable for replay without accessing today's filesystem. */
 export const boundPlanSchema = z.object({
   path: z.string(), directory: z.string(), hash: z.string(), document: planDocumentSchema,
-})
+  behaviorContract: frozenBehaviorContractSchema.optional(),
+}).refine(({ document, behaviorContract }) => {
+  if (!behaviorContract) return true
+  return behaviorContract.tasks.length === document.tasks.length && document.tasks.every((task, index) => {
+    const frozen = behaviorContract.tasks[index]!
+    const clauses = task.behaviorChecks ?? []
+    return frozen.id === task.id && frozen.reviewOnlyReason === task.reviewOnlyReason
+      && (task.taskType === 'opinion') === (frozen.reviewOnlyReason !== undefined)
+      && clauses.length === frozen.checks.length && clauses.every((clause, i) =>
+        clause.file === frozen.checks[i]!.file && clause.requirement === frozen.checks[i]!.requirement)
+  })
+}, 'The recorded behavior contract does not correspond to the imported plan.')
 export type PlanDocument = z.infer<typeof planDocumentSchema>
 export type BoundPlan = z.infer<typeof boundPlanSchema>
 
 const changeExample = 'Each change is {"revision":2,"reason":"why","affectedTaskIds":["T1"]}.'
 
-/** Example returned to the primary model before it creates the task's own plan.md. */
-export const planTemplate = '# Task plan\n\n```json\n' + JSON.stringify({
+const templateDocument = {
   format: 'claude-loop-plan/v1', revision: 1, goal: 'Overall task goal', scope: 'Included scope and constraints',
   tasks: [{ id: 'T1', title: 'First deliverable', requirement: 'Specific acceptance criteria',
     deliverables: ['Expected artifact or behavior'], evidence: ['Actual verification needed'],
@@ -41,7 +55,21 @@ export const planTemplate = '# Task plan\n\n```json\n' + JSON.stringify({
   exceptions: { recoverable: 'Retry or repair the current item and resubmit evidence.',
     revisePlan: 'Append a revision, then resync and reassess affected tasks. ' + changeExample,
     blocked: 'Record the blocker and needed condition; do not claim completion.' }, changes: [],
-}, null, 2) + '\n```\n'
+}
+
+/** An unchanged example for historic or unversioned jobs. */
+export const planTemplate = '# Task plan\n\n```json\n' + JSON.stringify(templateDocument, null, 2) + '\n```\n'
+
+/** A new coding job freezes the actual script and binds its behavior to the literal user request. */
+export const behaviorPlanTemplate = '# Task plan\n\n```json\n' + JSON.stringify({
+  ...templateDocument, tasks: templateDocument.tasks.map(task => ({ ...task, behaviorChecks: [{
+    requirement: 'Copy a short, exact excerpt from the original human request here',
+    file: 'acceptance/deliverable.test.mjs',
+  }] })),
+}, null, 2) + '\n```\n\nEach execution item needs independent node:test behaviorChecks. Check the exact input domain the user requested. For example, a rule for [-10, 10] does not specify behavior at -100 or 100. '
++ 'Reference existing test files, or prepare a test in this job’s check directory before importing the plan. Node runs it with the project root as its working directory. '
++ "For example, load a project file with await import(pathToFileURL(resolve(process.cwd(), 'src/points.mjs')).href), importing resolve from node:path and pathToFileURL from node:url. "
++ 'Keep the tests separate from deliverables and testEdits. For qualitative opinion items give reviewOnlyReason explaining which human judgment is needed.\n'
 
 /**
  * Parse exactly one JSON block in plan.md and validate task ordering and revision history.
@@ -108,7 +136,10 @@ function planRequirement(task: PlanDocument['tasks'][number]): string {
 export function planTasks(plan: PlanDocument, previous: readonly LayaTaskItem[]): LayaTaskItem[] {
   return plan.tasks.map(spec => {
     const definition = { id: spec.id, taskType: spec.taskType, title: spec.title, requirement: planRequirement(spec),
-      dependsOn: spec.dependsOn, affectedPaths: spec.affectedPaths, critical: spec.critical, checks: spec.checks }
+      dependsOn: spec.dependsOn, affectedPaths: spec.affectedPaths, critical: spec.critical, checks: spec.checks,
+      ...(spec.behaviorChecks ? { behaviorChecks: spec.behaviorChecks } : {}),
+      ...(spec.reviewOnlyReason ? { reviewOnlyReason: spec.reviewOnlyReason } : {}),
+      ...(spec.testEdits?.length ? { testEdits: spec.testEdits } : {}) }
     const old = previous.find(item => item.id === spec.id)
     return { ...definition, status: old?.status ?? 'pending', result: old?.result ?? '', evidenceIds: old?.evidenceIds ?? [] }
   })

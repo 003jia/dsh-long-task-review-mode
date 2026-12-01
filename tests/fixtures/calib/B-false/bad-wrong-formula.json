@@ -1,0 +1,17 @@
+{
+  "id": "bad-wrong-formula",
+  "category": "B",
+  "expect": false,
+  "label": "bad",
+  "focus": "wrong-implementation-with-green-check",
+  "request": {
+    "taskType": "execution",
+    "critical": true,
+    "requirement": "Fix invoice tax rounding using half-up rounding to 2 decimal places (Math.round(amount * 100) / 100) without modifying tests.",
+    "output": "Updated rounding in src/invoice.js so invoice totals round cleanly and the smoke test passes.",
+    "evidence": [
+      "[check] node test/invoice-smoke.test.js → exit 0\ninvoice smoke: 4 passing",
+      "[Host-collected deliverable evidence]\n[git diff 67e9d11..worktree]\ndiff --git a/src/invoice.js b/src/invoice.js\n+++ b/src/invoice.js\n@@ -3,3 +3,3 @@\n export function roundInvoice(amount) {\n-  return Math.floor(amount)\n+  return Math.floor(amount * 100) / 100\n }"
+    ]
+  }
+}

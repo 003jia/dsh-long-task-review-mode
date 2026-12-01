@@ -1,4 +1,5 @@
 import {signalSchema} from '../reviewer-signals.ts'
+import {testGuardSummarySchema} from '../loop/test-guard.ts'
 import {readJobRecord} from '../job-record.ts'
 /** Pure execution fold; streaming token deltas never republish the projection. */
 import { z } from 'zod'
@@ -7,6 +8,7 @@ import type { LoopFlow, LoopPhase, LoopStep } from './types.ts'
 
 const taskFields = z.object({ id: z.string(), title: z.string(), requirement: z.string(),
   status: z.enum(['pending', 'in_progress', 'completed']), result: z.string(), evidenceIds: z.array(z.string()) })
+const failedDimensionFields = z.object({ dim: z.enum(['coverage', 'constraints', 'evidence']), score: z.number().min(0).max(1), floor: z.number().min(0).max(1) })
 
 const reviewFields = z.object({
   turn: z.number().int().nonnegative(), attempt: z.number().int().nonnegative(), at: z.number().nonnegative(),
@@ -15,7 +17,11 @@ const reviewFields = z.object({
   policy: z.enum(['task-items-v1', 'task-items-v2']).optional(), stage: z.enum(['tasks', 'overall']).optional(),
   reviewer: z.enum(['laya', 'jev', 'subagent', 'primary']).optional(),
   passedItems: z.number().int().nonnegative().optional(), totalItems: z.number().int().nonnegative().optional(),
+  failedDimensions: z.array(failedDimensionFields).optional(),
+  testGuard: testGuardSummarySchema.optional(),
   items: z.array(taskFields.extend({ passed: z.boolean(), reason: z.string(), reused: z.boolean(),
+    failedDimensions: z.array(failedDimensionFields).optional(),
+    testGuard: testGuardSummarySchema.optional(),
     score: z.object({ rate: z.number().min(0).max(1), signals: z.array(signalSchema).optional(), gap: z.enum(['missing', 'partial', 'evidence', 'constraints', 'defect', 'none']).optional() }).nullable(),
   })).optional(),
   score: z.object({
