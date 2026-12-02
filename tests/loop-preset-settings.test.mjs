@@ -130,6 +130,8 @@ test('all setting sections persist through ordinary controls and reopening; keys
     await waitFor(() => assert.match(groupOf(key).textContent,/已保存/))
     assert.deepEqual(f.writes.at(-1),expected)
   }
+  assert.equal(view().queryByLabelText(/主模型边界仲裁/),null)
+  await change('reviewerRole','gate',{op:'saveReviewPolicy',reviewerRole:'gate'})
   await change('nonCodingMode','selfCheck',{op:'saveReviewPolicy',nonCodingMode:'selfCheck'})
   assert.equal(f.settings.independentReview,true)
   await change('maxDelegates',2,{op:'saveReviewPolicy',maxDelegates:2})

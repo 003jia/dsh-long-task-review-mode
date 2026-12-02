@@ -24,6 +24,10 @@ export declare const planDocumentSchema: z.ZodObject<{
             path: z.ZodString;
             reason: z.ZodString;
         }, z.core.$strict>>>;
+        coverageExemptions: z.ZodOptional<z.ZodArray<z.ZodObject<{
+            literal: z.ZodString;
+            reason: z.ZodString;
+        }, z.core.$strict>>>;
         behaviorChecks: z.ZodOptional<z.ZodArray<z.ZodObject<{
             requirement: z.ZodString;
             file: z.ZodString;
@@ -67,6 +71,10 @@ export declare const boundPlanSchema: z.ZodObject<{
             checks: z.ZodDefault<z.ZodArray<z.ZodString>>;
             testEdits: z.ZodOptional<z.ZodArray<z.ZodObject<{
                 path: z.ZodString;
+                reason: z.ZodString;
+            }, z.core.$strict>>>;
+            coverageExemptions: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                literal: z.ZodString;
                 reason: z.ZodString;
             }, z.core.$strict>>>;
             behaviorChecks: z.ZodOptional<z.ZodArray<z.ZodObject<{
@@ -138,7 +146,7 @@ export declare function planTasks(plan: PlanDocument, previous: readonly LayaTas
  * Called on first import and on feedback revisions; existing bound plans replay unchanged.
  * @param plan - validated plan document being imported.
  */
-export declare function assertCodingPlan(plan: PlanDocument): void;
+export declare function assertCodingPlan(plan: PlanDocument, validateTestEdits?: boolean): void;
 /**
  * Validate an explicit revision without deleting or weakening accepted scope.
  * @param old - prior accepted document.

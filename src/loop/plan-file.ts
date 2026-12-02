@@ -4,6 +4,7 @@ import { posix } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import type { LayaTaskItem } from '../laya/types.ts'
+import {coverageExemptionsSchema} from './host-findings.ts'
 import { behaviorChecksSchema, frozenBehaviorContractSchema, reviewOnlyReasonSchema } from './behavior-contract.ts'
 
 const text = z.string().trim().min(1).max(1200)
@@ -15,6 +16,7 @@ const specification = z.object({
   dependsOn: z.array(id).max(40), affectedPaths: z.array(z.string().trim().min(1).max(4096)).max(32),
   critical: z.boolean(), checks: z.array(z.string().trim().min(1).max(500)).max(8).default([]),
   testEdits: z.array(testEdit).max(32).optional(),
+  coverageExemptions: coverageExemptionsSchema.optional(),
   behaviorChecks: behaviorChecksSchema.optional(), reviewOnlyReason: reviewOnlyReasonSchema.optional(),
 }).strict()
 
@@ -66,7 +68,7 @@ export const behaviorPlanTemplate = '# Task plan\n\n```json\n' + JSON.stringify(
     requirement: 'Copy a short, exact excerpt from the original human request here',
     file: 'acceptance/deliverable.test.mjs',
   }] })),
-}, null, 2) + '\n```\n\nEach execution item needs independent node:test behaviorChecks. Check the exact input domain the user requested. For example, a rule for [-10, 10] does not specify behavior at -100 or 100. '
+}, null, 2) + '\n```\n\nEach execution item needs independent node:test behaviorChecks. Give each independently testable condition its own exact quotation, including its bounds and exceptions. Cover explicitly named inputs or declare coverageExemptions with each literal and its reason. Check the exact input domain the user requested. For example, a rule for [-10, 10] does not specify behavior at -100 or 100. '
 + 'Reference existing test files, or prepare a test in this job’s check directory before importing the plan. Node runs it with the project root as its working directory. '
 + "For example, load a project file with await import(pathToFileURL(resolve(process.cwd(), 'src/points.mjs')).href), importing resolve from node:path and pathToFileURL from node:url. "
 + 'Keep the tests separate from deliverables and testEdits. For qualitative opinion items give reviewOnlyReason explaining which human judgment is needed.\n'
@@ -137,6 +139,7 @@ export function planTasks(plan: PlanDocument, previous: readonly LayaTaskItem[])
   return plan.tasks.map(spec => {
     const definition = { id: spec.id, taskType: spec.taskType, title: spec.title, requirement: planRequirement(spec),
       dependsOn: spec.dependsOn, affectedPaths: spec.affectedPaths, critical: spec.critical, checks: spec.checks,
+      ...(spec.coverageExemptions?.length ? {coverageExemptions:spec.coverageExemptions} : {}),
       ...(spec.behaviorChecks ? { behaviorChecks: spec.behaviorChecks } : {}),
       ...(spec.reviewOnlyReason ? { reviewOnlyReason: spec.reviewOnlyReason } : {}),
       ...(spec.testEdits?.length ? { testEdits: spec.testEdits } : {}) }
@@ -151,7 +154,7 @@ export function planTasks(plan: PlanDocument, previous: readonly LayaTaskItem[])
  * Called on first import and on feedback revisions; existing bound plans replay unchanged.
  * @param plan - validated plan document being imported.
  */
-export function assertCodingPlan(plan: PlanDocument): void {
+export function assertCodingPlan(plan: PlanDocument, validateTestEdits = true): void {
   if (!plan.tasks.some(task => task.taskType !== 'opinion')) {
     throw new Error('A coding plan needs at least one execution task; opinion-only plans can pass without code evidence.')
   }
@@ -166,6 +169,12 @@ export function assertCodingPlan(plan: PlanDocument): void {
     const paths = task.affectedPaths.map(path => ({
       path, normalized: posix.normalize(path).replace(/(.)\/$/, '$1'),
     }))
+    for (const edit of validateTestEdits ? task.testEdits ?? [] : []) {
+      const name = posix.normalize(edit.path).replace(/(.)\/$/, '$1')
+      if (!paths.some(({normalized}) => name === normalized || normalized === '.' || name.startsWith(normalized + '/'))) {
+        throw new Error(`Task ${task.id} declares testEdits ${edit.path} outside its affectedPaths; add the test file to affectedPaths.`)
+      }
+    }
     for (const {path, normalized} of paths) {
       let child = normalized
       for (let parent = posix.dirname(child); parent !== child; parent = posix.dirname(child)) {

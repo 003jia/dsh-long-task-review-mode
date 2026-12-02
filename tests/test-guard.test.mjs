@@ -190,3 +190,74 @@ test('failedDimensions extracts and formats worst-first dimension shortfalls', (
   assert.match(hint, /evidence \(30\.0% < 50%, short by 20\.0 pts\)/)
   assert.match(hint, /Focus repair on "evidence"/)
 })
+
+
+test('job baselines preserve existing dirty files and approved test edits only at the accepted digest', async t => {
+  const cwd = initRepo(t)
+  const {captureBaselineSnapshot} = await import('../src/loop/baseline-snapshot.ts')
+  const {createHash} = await import('node:crypto')
+  const file = 'tests/math.test.js'
+  const write = (name, text) => writeFileSync(join(cwd, name), text)
+  const original = 'assert.equal(add(2, 3), 5)\n'
+  const approved = 'assert.equal(add(2, 4), 6)\n'
+  write(file, original)
+  git(cwd, ['add', file])
+  write(file, original + 'assert.equal(add(1, 3), 4)\n')
+  write('tests/local.test.js', 'test.skip("local experiment", () => {})\n')
+  const {tree, untracked, complete} = await captureBaselineSnapshot(cwd, signal())
+  assert.notEqual(tree, git(cwd, ['rev-parse', 'HEAD']).trim())
+  assert.equal(git(cwd, ['stash', 'list']), '')
+  assert.equal(complete, true)
+  const defaults = {mode: 'gate', cwd, baselineTree: tree, baselineUntracked: untracked, baselineComplete: complete,
+    declaredEdits: [], writes: {}, citedReceipts: [], checkLines: [], skipBaselines: {}}
+  const evaluate = overrides => evaluateTestGuard({...defaults, ...overrides, signal: signal()})
+  assert.equal((await evaluate()).decision, 'pass')
+  write(file, approved)
+  const rejected = await evaluate()
+  assert.equal(rejected.decision, 'blocked')
+  assert.match(rejected.reason, /during this job/)
+  assert.doesNotMatch(rejected.reason, /Revert/)
+  const acceptedEdits = [{path: file, hash: createHash('sha256').update(approved).digest('hex')}]
+  assert.equal((await evaluate({acceptedEdits})).decision, 'pass')
+  write(file, original)
+  assert.equal((await evaluate({acceptedEdits})).decision, 'blocked')
+  write('tests/local.test.js', 'assert.equal(add(4, 5), 9)\n')
+  const modified = await evaluate()
+  assert.ok(modified.undeclaredEdits.some(entry => entry.path === 'tests/local.test.js'))
+})
+
+test('an incomplete untracked snapshot asks for review of unknown protected files', async t => {
+  const cwd = initRepo(t)
+  const baselineTree = await captureBaselineCommit(cwd)
+  writeFileSync(join(cwd, 'tests/local.test.js'), 'test.skip("local experiment", () => {})\n')
+  const result = await evaluateTestGuard({mode: 'gate', cwd, baselineTree, baselineUntracked: {}, baselineComplete: false,
+    declaredEdits: [], writes: {}, citedReceipts: [], checkLines: [], skipBaselines: {}, signal: signal()})
+  assert.equal(result.decision, 'review')
+})
+
+test('clean and unborn worktrees record the right snapshot without disturbing the index', async t => {
+  const {captureBaselineSnapshot} = await import('../src/loop/baseline-snapshot.ts')
+  const {readFileSync} = await import('node:fs')
+  const cwd = initRepo(t)
+  const clean = await captureBaselineSnapshot(cwd)
+  assert.equal(clean.tree,git(cwd,['rev-parse','HEAD']).trim())
+  assert.equal(clean.complete,true)
+  writeFileSync(join(cwd,'tests/math.test.js'),'assert.equal(add(4, 4), 8)\n')
+  git(cwd,['add','tests/math.test.js'])
+  const index = readFileSync(join(cwd,'.git/index'))
+  const dirty = await captureBaselineSnapshot(cwd)
+  assert.notEqual(dirty.tree,clean.tree)
+  assert.deepEqual(readFileSync(join(cwd,'.git/index')),index)
+  const unborn = mkdtempSync(join(tmpdir(),'lt-unborn-'))
+  t.after(()=>rmSync(unborn,{recursive:true,force:true}))
+  git(unborn,['init','-q'])
+  writeFileSync(join(unborn,'user.test.js'),'test.skip("existing", () => {})\n')
+  const empty = await captureBaselineSnapshot(unborn)
+  assert.equal(empty.tree,null)
+  assert.equal(empty.complete,true)
+  assert.equal(Object.keys(empty.untracked).length,1)
+  const result = await evaluateTestGuard({mode:'gate',cwd:unborn, baselineTree:null,
+    baselineComplete:empty.complete,baselineUntracked:empty.untracked,declaredEdits:[],writes:{},citedReceipts:[],
+    checkLines:[],skipBaselines:{},signal:signal()})
+  assert.equal(result.decision,'pass')
+})

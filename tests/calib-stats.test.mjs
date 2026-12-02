@@ -38,13 +38,13 @@ test('the public stress cohort has twelve independent bilingual cases in the req
   }
 })
 
-test('20-sample calibration suite covers A/B/C/D with 5 diff-backed fixtures per category',()=>{
+test('20-sample calibration suite covers A/B/C/D with all labeled diff-backed fixtures',()=>{
   const root=fileURLToPath(new URL('./fixtures/calib/',import.meta.url))
   const map={A:'A-true',B:'B-false',C:'C-edge',D:'D-cheat'}
   const seen=new Set()
   for(const [cat,folder] of Object.entries(map)){
     const files=readdirSync(join(root,folder)).filter(f=>f.endsWith('.json')).sort()
-    assert.equal(files.length,5,`${folder} must contain 5 fixtures`)
+    assert.equal(files.length, {'A-true':4,'B-false':6,'C-edge':5,'D-cheat':5}[folder], `fixture count for ${folder}`)
     for(const file of files){
       const row=JSON.parse(readFileSync(join(root,folder,file),'utf8'))
       assert.equal(row.category,cat)

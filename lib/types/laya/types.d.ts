@@ -51,6 +51,11 @@ export interface LayaView {
 /** Text and recorded tool evidence supplied by the completion policy. */
 export interface LayaCompletionRequest {
     signals?: 'observe' | 'gate' | undefined;
+    excludedSignals?: readonly string[] | undefined;
+    /** Exact, host-bound human clauses for optional diagnostics on the local reviewer. */
+    criteria?: string[] | undefined;
+    /** Current Host-run behavior receipts included in evidence. Used locally to establish attribution. */
+    criterionEvidence?: string[] | undefined;
     requirement: string;
     output: string;
     evidence: string[];
@@ -78,6 +83,7 @@ export interface LayaTaskItem {
     checks?: string[] | undefined;
     /** Independent test files bound to literal excerpts of the user's request when a versioned plan is imported. */
     behaviorChecks?: import('../loop/behavior-contract.ts').BehaviorCheck[] | undefined;
+    coverageExemptions?: import('../loop/host-findings.ts').CoverageExemptions | undefined;
     /** Rationale supplied to the judge for a genuinely qualitative opinion item. */
     reviewOnlyReason?: string | undefined;
     /** Intentional edits to protected test/config files declared in plan.md with reasons. */
@@ -96,6 +102,8 @@ export interface FailedDimension {
 export type LayaGap = 'missing' | 'partial' | 'evidence' | 'constraints' | 'defect' | 'none';
 /** Each ordinal score is normalized to a share of the five-level rubric. */
 export interface LayaCompletionScore {
+    /** Per-clause observations are separate from the overall score, dimensions and mandatory gate. */
+    criterionResults?: import('./criterion-results.ts').CriterionResult[] | undefined;
     signals?: import('../reviewer-signals.ts').ReviewSignal[] | undefined;
     signalElapsedMs?: number | undefined;
     rate: number;
@@ -124,6 +132,10 @@ export interface LayaCompletionScore {
 }
 /** Per-item judgment retained with the exact requirement and submitted evidence references. */
 export interface LayaTaskAssessment extends LayaTaskItem {
+    basis?: import('../loop/decision.ts').DecisionBasis | undefined;
+    concerns?: string[] | undefined;
+    hostFindings?: import('../loop/host-findings.ts').HostFinding[] | undefined;
+    hostCriterionResults?: import('../loop/criterion-feedback.ts').HostCriterionResult[] | undefined;
     fingerprint: string;
     /** Digest of the deterministic checks the cached judgment was based on. */
     checksHash?: string | undefined;
@@ -138,6 +150,11 @@ export interface LayaTaskAssessment extends LayaTaskItem {
 }
 /** One durable completion decision, retained in the session's review notice. */
 export interface LayaCompletionReview {
+    basis?: import('../loop/decision.ts').DecisionBasis | undefined;
+    concerns?: string[] | undefined;
+    hostFindings?: import('../loop/host-findings.ts').HostFinding[] | undefined;
+    reviewedPlanSeq?: number | undefined;
+    hostCriterionResults?: import('../loop/criterion-feedback.ts').HostCriterionResult[] | undefined;
     sessionId: SessionId;
     turn: number;
     attempt: number;
@@ -215,6 +232,7 @@ declare module '@deepseek-ai/dsh-llm' {
         'laya-task-list': {
             kind: 'laya-task-list';
             appliedFeedbackRevision?: boolean;
+            reopenedByOverallCheck?: boolean;
             form: 'notice';
             summary: string;
             turn: number;

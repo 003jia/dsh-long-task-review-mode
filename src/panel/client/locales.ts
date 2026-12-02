@@ -1,7 +1,9 @@
+import {criterionEn, criterionZh} from '../../client/criterion-labels.ts'
 /** Copy for the right-sidebar Long-Task cockpit, stages and completion reviews. */
 import {signalEn, signalZh} from '../../client/signal-labels.ts'
 
 export const en = {
+  ...criterionEn,
   ...signalEn, signalReports: 'Acceptance signals', signalMinimum: 'Minimum',
   title: 'Auto-Loop',
   guideDesc: 'Inspect the Auto-Loop plan, live progress, budgets, test guard and acceptance results',
@@ -131,6 +133,10 @@ export const en = {
   completionNoticeTitle: 'All requirements accepted',
   completionPurpose: 'Every planned item and the overall requirement passed verification.',
   viewDetails: 'Details',
+  decision_deterministic: 'Host checks',
+  decision_model: 'Reviewer decision',
+  decision_self: 'Primary-model self-check',
+  advisoryHeading: 'Laya advisory',
   exportReport: 'Export report',
   continueTask: 'Continue',
   confirmAndContinue: 'Confirm plan & continue',
@@ -202,6 +208,7 @@ export const en = {
 
 /** Simplified Chinese copy for the Auto-Loop cockpit. */
 export const zh: Record<keyof typeof en, string> = {
+  ...criterionZh,
   ...signalZh, signalReports: '验收信号', signalMinimum: '下限',
   title: 'Auto-Loop',
   guideDesc: '查看 Auto-Loop 计划、实时进度、测试保护、预算消耗与验收结果',
@@ -331,6 +338,10 @@ export const zh: Record<keyof typeof en, string> = {
   completionNoticeTitle: '全部需求已通过验收',
   completionPurpose: '所有计划任务项及整体交付均已通过核验。',
   viewDetails: '查看明细',
+  decision_deterministic: '宿主执行的检查',
+  decision_model: '评审模型判定',
+  decision_self: '主模型自检',
+  advisoryHeading: 'Laya 复核意见',
   exportReport: '导出报告',
   continueTask: '继续执行',
   confirmAndContinue: '确认计划并继续',

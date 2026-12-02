@@ -219,6 +219,12 @@ export function Settings({ editor, t }: Props) {
           change={v => { setActionError(''); setNotice(''); review.change({ backend: v }, 'reviewerBackend') }}
         />
 
+        {remote.backend === 'laya' && (
+          <Choice name="reviewerRole" t={t} group={policy} value={policy.value.reviewerRole}
+            options={[[ 'advisory', t('reviewerAdvisory') ], [ 'gate', t('reviewerGate') ]]}
+            change={reviewerRole => policy.change({reviewerRole}, 'reviewerRole')} />
+        )}
+
         <div className={css.backendPanel} data-active-backend={remote.backend}>
           <div className={css.backendStatusRow}>
             <StateDot state={serviceDot(activePhase)} size={activePhase === 'connecting' || activePhase === 'checking' ? 12 : 8} />
@@ -427,29 +433,6 @@ export function Settings({ editor, t }: Props) {
           )}
         </div>
 
-        <details open={policy.value.reviewerArbitration || undefined}>
-          <summary>{t('arbitrationAdvanced')}</summary>
-          <Toggle
-            name="reviewerArbitration"
-            t={t}
-            group={policy}
-            value={policy.value.reviewerArbitration}
-            change={v => policy.change({ reviewerArbitration: v }, 'reviewerArbitration')}
-          />
-          <Edit
-            name="arbitrationMargin"
-            t={t}
-            group={policy}
-            type="number"
-            min={0}
-            max={20}
-            step="any"
-            value={policy.value.reviewerArbitrationMargin}
-            disabled={!policy.value.reviewerArbitration}
-            change={v => policy.change({ reviewerArbitrationMargin: Number(v) }, 'arbitrationMargin')}
-          />
-          <p className={css.muted}>{t('arbitrationHint')}</p>
-        </details>
       </div>
 
       <div className={css.group}>

@@ -4,6 +4,7 @@ import schema from '@deepseek-ai/schemastery';
 import * as Loop from './loop/index.ts';
 import * as Laya from './laya/index.ts';
 import * as Panel from './panel/index.ts';
+import type { ReviewerRole } from './loop/decision.ts';
 import type { ReviewerSelection } from './reviewer-wire.ts';
 import { type SignalMode } from './wire.ts';
 export type * from './laya/types.ts';
@@ -11,6 +12,8 @@ export type * from './panel/types.ts';
 export declare const name = "long-task";
 export declare const inject: string[];
 export interface Config {
+    hostDetectors: Volatile<SignalMode>;
+    reviewerRole: Volatile<ReviewerRole>;
     reviewerSignals: Volatile<SignalMode>;
     reviewerSignalGates: Volatile<Record<string, number>>;
     testGuard: Volatile<SignalMode>;
@@ -36,6 +39,8 @@ export interface Config {
     outputPerMillion: Volatile<number>;
 }
 export declare const Config: schema<Schemastery.ObjectS<NoInfer<{
+    hostDetectors: schema<"off" | "observe" | "gate", "off" | "observe" | "gate", "volatile-defined">;
+    reviewerRole: schema<"gate" | "advisory", "gate" | "advisory", "volatile-defined">;
     reviewerSignals: schema<"off" | "observe" | "gate", "off" | "observe" | "gate", "volatile-defined">;
     reviewerSignalGates: schema<NoInfer<import("@deepseek-ai/cosmokit").Dict<number, string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<number, string>>, "volatile-defined">;
     testGuard: schema<"off" | "observe" | "gate", "off" | "observe" | "gate", "volatile-defined">;
@@ -136,6 +141,8 @@ export declare const Config: schema<Schemastery.ObjectS<NoInfer<{
     maxAssessments: schema<number, number, "volatile-defined">;
     maxMinutes: schema<number, number, "volatile-defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
+    hostDetectors: schema<"off" | "observe" | "gate", "off" | "observe" | "gate", "volatile-defined">;
+    reviewerRole: schema<"gate" | "advisory", "gate" | "advisory", "volatile-defined">;
     reviewerSignals: schema<"off" | "observe" | "gate", "off" | "observe" | "gate", "volatile-defined">;
     reviewerSignalGates: schema<NoInfer<import("@deepseek-ai/cosmokit").Dict<number, string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<number, string>>, "volatile-defined">;
     testGuard: schema<"off" | "observe" | "gate", "off" | "observe" | "gate", "volatile-defined">;

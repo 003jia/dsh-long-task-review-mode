@@ -11,8 +11,8 @@ export declare const subagentVerdictSchema: z.ZodObject<{
     }, z.core.$strip>;
     confidence: z.ZodNullable<z.ZodNumber>;
     gap: z.ZodEnum<{
-        evidence: "evidence";
         constraints: "constraints";
+        evidence: "evidence";
         missing: "missing";
         partial: "partial";
         defect: "defect";

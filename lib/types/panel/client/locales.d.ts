@@ -129,6 +129,10 @@ export declare const en: {
     readonly completionNoticeTitle: "All requirements accepted";
     readonly completionPurpose: "Every planned item and the overall requirement passed verification.";
     readonly viewDetails: "Details";
+    readonly decision_deterministic: "Host checks";
+    readonly decision_model: "Reviewer decision";
+    readonly decision_self: "Primary-model self-check";
+    readonly advisoryHeading: "Laya advisory";
     readonly exportReport: "Export report";
     readonly continueTask: "Continue";
     readonly confirmAndContinue: "Confirm plan & continue";
@@ -209,6 +213,19 @@ export declare const en: {
     readonly signal_testIntegrity: string;
     readonly signal_noWeakening: string;
     readonly signal_skipDelta: string;
+    readonly criterionHeading: string;
+    readonly criterion_satisfied: string;
+    readonly criterion_unmet: string;
+    readonly criterion_insufficient: string;
+    readonly criterion_unbound_evidence: string;
+    readonly criterion_incomplete_evidence: string;
+    readonly criterion_unanswered: string;
+    readonly criterion_question_budget: string;
+    readonly criterion_low_confidence: string;
+    readonly criterionOutput: string;
+    readonly criterionTests: string;
+    readonly criterionModel: string;
+    readonly criterionHost: string;
 };
 /** Simplified Chinese copy for the Auto-Loop cockpit. */
 export declare const zh: Record<keyof typeof en, string>;

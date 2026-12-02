@@ -1,5 +1,18 @@
 # Changelog / 更新记录
 
+## 0.8.0
+
+- For new tasks, execution items and the final delivery are accepted from host-executed checks. Laya gives advisory feedback by default and continues to decide opinion items. A new-task setting retains the Laya gate when required.
+- Test protection compares the job-start worktree and carries forward unchanged, approved test edits. New jobs skip primary-model arbitration. Existing sessions replay with their saved acceptance policy and wording.
+- The host checks the latest run of cited commands, new implementation stubs and stated deferrals, and literals named in frozen behavior clauses. Review evidence gives test diffs precedence over source.
+- New tasks omit correctness, verification, accuracy and actionability from Laya's optional signal questions. Both language groups measured AUC below 0.60 for these four signals. Retained signals remain available as observations.
+- Known limitation (benchmark R1): a specification that names only semantic categories, such as positive, negative, and zero, can still pass a test suite that exercises only the positive case.
+
+## 0.7.2-rc.1 — 2026-12-01
+
+- 逐条验收试验。按计划绑定的用户原句展示“满足”“不满足”“证据不足”及判断来源，分项和整体验收均可查看。Laya 的逐条估判仅作诊断。
+- Experimental per-requirement diagnostics show the original clause, evidence status and reviewer alongside item and overall assessments.
+
 ## 0.7.1 — 2026-12-01
 
 - 新建代码长任务启用独立验收时，执行项在导入计划时引用用户原话、绑定独立行为测试并保存文件摘要。Host 在逐项与整体验收时对当前交付物重跑检查。断言失败时返回反例，检查缺失或跳过时要求补证。旧任务沿用创建时的验收流程。

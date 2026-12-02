@@ -73,7 +73,7 @@ try {
     { id: 'credentials', name: '@deepseek-ai/dsh-credentials-local', config: { dshHome: join(root, 'home'), watch: false } },
     { id: 'persistence', name: '@deepseek-ai/dsh-session-persistence-jsonl', config: { root: join(root, 'sessions'), compression: 'none' } },
     { id: 'fs', name: '@deepseek-ai/dsh-fs-local', config: { cwd: workdir } },
-    { id: 'long-task', name: process.env.DSH_LONG_TASK_TEST_HOST ?? resolve(import.meta.dirname, '../lib/index.js'), config: { loop: { maxToolTurns: 0 } } },
+    { id: 'long-task', name: process.env.DSH_LONG_TASK_TEST_HOST ?? resolve(import.meta.dirname, '../lib/index.js'), config: { reviewerRole:'gate', hostDetectors:'off', loop: { maxToolTurns: 0 } } },
   )
   const bundle = join(root, 'node_modules/@fixture/runtime')
   mkdirSync(bundle, { recursive: true })

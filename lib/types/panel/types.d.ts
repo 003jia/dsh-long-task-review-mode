@@ -1,4 +1,7 @@
 /** JSON projection shared by the host observer and its browser panel. */
+import type { DecisionBasis } from '../loop/decision.ts';
+import type { CriterionResult } from '../laya/criterion-results.ts';
+import type { HostCriterionResult } from '../loop/criterion-feedback.ts';
 import type { ReviewSignal } from '../reviewer-signals.ts';
 import type { FailedDimension } from '../laya/types.ts';
 import type { TestGuardSummary } from '../loop/test-guard.ts';
@@ -15,13 +18,18 @@ export interface LoopTask {
 }
 /** Per-item display data from a completion receipt. */
 export interface LoopTaskReview extends LoopTask {
+    basis?: DecisionBasis | undefined;
+    concerns?: string[] | undefined;
+    hostFindings?: import('../loop/host-findings.ts').HostFinding[] | undefined;
     passed: boolean;
     reason: string;
     reused: boolean;
     failedDimensions?: FailedDimension[] | undefined;
+    hostCriterionResults?: HostCriterionResult[] | undefined;
     testGuard?: TestGuardSummary | undefined;
     score: {
         rate: number;
+        criterionResults?: CriterionResult[] | undefined;
         signals?: ReviewSignal[] | undefined;
         gap?: 'missing' | 'partial' | 'evidence' | 'constraints' | 'defect' | 'none' | undefined;
     } | null;
@@ -44,6 +52,9 @@ export interface LoopStep {
 }
 /** Display fields from a durable Laya review; excludes prompts, responses and raw model JSON. */
 export interface LoopReview {
+    basis?: DecisionBasis | undefined;
+    concerns?: string[] | undefined;
+    hostFindings?: import('../loop/host-findings.ts').HostFinding[] | undefined;
     seq: number;
     turn: number;
     step: number | null;
@@ -60,9 +71,11 @@ export interface LoopReview {
     passedItems?: number | undefined;
     totalItems?: number | undefined;
     failedDimensions?: FailedDimension[] | undefined;
+    hostCriterionResults?: HostCriterionResult[] | undefined;
     testGuard?: TestGuardSummary | undefined;
     score: {
         rate: number;
+        criterionResults?: CriterionResult[] | undefined;
         confidence: number | null;
         elapsedMs: number;
         signals?: ReviewSignal[] | undefined;
@@ -88,6 +101,7 @@ export interface LoopFlow {
     omittedReviews: number;
     reviews: LoopReview[];
     tasks: LoopTask[];
+    reopenedByReviewSeq?: number | null;
     taskSeq: number | null;
     taskKind: 'coding' | 'non_coding' | null;
     reviewMode: 'laya' | 'self' | 'skip' | null;

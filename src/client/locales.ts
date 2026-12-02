@@ -1,6 +1,8 @@
+import {criterionEn, criterionZh} from './criterion-labels.ts'
 import {signalEn, signalZh} from './signal-labels.ts'
 
 export const en={
+  ...criterionEn,
   ...signalEn, reviewerSignals:'Acceptance signals', signalOff:'Off', signalObserve:'Observe', signalGate:'Use as gates', signalObserveHint:'Record and display signals without affecting acceptance.', signalGateHint:'Minimum score per signal (0–100%). Leave blank to omit a gate.', signalReports:'Acceptance signals',
   testGuard:'Test integrity guard', testGuardOff:'Disabled', testGuardObserve:'Log only', testGuardGate:'Block (gate)',
   testGuardOffHint:'Disable host-side test file protection and weakening checks.',
@@ -174,6 +176,13 @@ export const en={
   extendTokens:'Additional model tokens',
   extendCost:'Additional cost budget',
   extendAssessments:'Additional assessments',
+  decision_deterministic: 'Host checks',
+  decision_model: 'Reviewer decision',
+  decision_self: 'Primary-model self-check',
+  advisoryHeading: 'Laya advisory',
+  reviewerRole: 'Laya’s role',
+  reviewerAdvisory: 'Advise',
+  reviewerGate: 'Decide acceptance',
   exportReport:'Export acceptance report',
   addRequirement:'Add requirement',
   supplementModalHint:'Appended constraints join the durable requirement for subsequent item and overall reviews.',
@@ -248,6 +257,7 @@ export const en={
 }
 
 export const zh:Record<keyof typeof en,string>={
+  ...criterionZh,
   ...signalZh, reviewerSignals:'验收信号', signalOff:'关闭', signalObserve:'仅观察', signalGate:'参与验收', signalObserveHint:'记录并显示，不影响通过', signalGateHint:'每项填写最低通过比例（0–100%），留空表示不设门槛。', signalReports:'验收信号',
   testGuard:'测试保护', testGuardOff:'停用', testGuardObserve:'仅记录', testGuardGate:'直接拦截',
   testGuardOffHint:'关闭宿主侧测试文件修改保护与削弱写法检查。',
@@ -421,6 +431,13 @@ export const zh:Record<keyof typeof en,string>={
   extendTokens:'追加模型 Token',
   extendCost:'追加费用预算',
   extendAssessments:'追加评分次数',
+  decision_deterministic: '宿主执行的检查',
+  decision_model: '评审模型判定',
+  decision_self: '主模型自检',
+  advisoryHeading: 'Laya 复核意见',
+  reviewerRole: 'Laya 的作用',
+  reviewerAdvisory: '给复核意见',
+  reviewerGate: '一票否决',
   exportReport:'导出验收报告',
   addRequirement:'补充需求',
   supplementModalHint:'补充内容将持久写入当前任务的验收要求，后续逐项与整体验收均会核对。',

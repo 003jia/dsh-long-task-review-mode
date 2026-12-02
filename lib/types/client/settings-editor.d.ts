@@ -33,8 +33,7 @@ declare function createGroups(editor: SettingsEditor, snapshot: Snapshot, laya: 
     policy: SaveGroup<{
         independentReview: boolean;
         nonCodingMode: "direct" | "selfCheck" | "independent";
-        reviewerArbitration: boolean;
-        reviewerArbitrationMargin: number;
+        reviewerRole: import("../loop/decision.ts").ReviewerRole;
         reviewerSignals: "off" | "observe" | "gate";
         reviewerSignalGates: Record<string, number>;
         testGuard: "off" | "observe" | "gate";
@@ -67,9 +66,9 @@ declare function createGroups(editor: SettingsEditor, snapshot: Snapshot, laya: 
         budgetDiminishingDelta: number;
         maxTokensRecoveryLimit: number;
         planAgentModel: string | null;
-        scope: "all" | "long";
+        scope: "long" | "all";
         disciplineMode: "off" | "observe" | "advisory" | "guard";
-        disciplineScope: "all" | "ordinary";
+        disciplineScope: "ordinary" | "all";
         disciplineReadMemory: boolean;
         disciplineReplyStats: boolean;
         disciplineCallLimit: number;

@@ -122,3 +122,32 @@ export async function codeEvidence(cwd: string, paths: readonly string[], signal
   }
   return parts.join('\n')
 }
+
+/** Job-local source changes for deterministic checks, independent of the model evidence budget. */
+export async function jobSourceDiff(cwd: string, paths: readonly string[], baselineTree: string | null, startedAt: number, signal: AbortSignal): Promise<string> {
+  if (!cwd || !paths.length) return ''
+  const root = await realpath(cwd).catch(() => null)
+  if (!root) return ''
+  const allowed = paths.map(path => resolve(root, path)).filter(path => inside(root, path))
+  if (!allowed.length) return ''
+  const diff = baselineTree ? await git(root, ['diff','--no-color','--no-ext-diff','--no-textconv',baselineTree,'--',...allowed],signal) : null
+  const untracked = await git(root, ['ls-files','--others','--exclude-standard','--full-name','-z','--',...allowed],signal)
+  const repo = (await git(root,['rev-parse','--show-toplevel'],signal))?.trimEnd()
+  const parts = diff ? [diff] : []
+  for (const name of (untracked ?? '').split('\0').filter(Boolean)) {
+    if (!repo) break
+    const path = resolve(repo, name)
+    if (!inside(root,path)) continue
+    try {
+      const target = await realpath(path)
+      if (target !== path) continue
+      const info = await stat(path)
+      if (!info.isFile() || info.size > MAX_FILE_BYTES || info.birthtimeMs < startedAt) continue
+      const text = await readFile(path,{encoding:'utf8',signal})
+      if (!text.includes('\0')) parts.push('+++ b/' + name + '\n' + text.split('\n').map(line=>'+'+line).join('\n'))
+    } catch {
+      signal.throwIfAborted()
+    }
+  }
+  return parts.join('\n')
+}

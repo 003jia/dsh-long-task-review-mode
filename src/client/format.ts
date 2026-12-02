@@ -1,5 +1,8 @@
 /** Shared pure formatters, live clock hook and localized Markdown report builder. */
 import { useEffect, useState } from 'react'
+import type { CriterionResult } from '../laya/criterion-results.ts'
+import type { HostCriterionResult } from '../loop/criterion-feedback.ts'
+import type { criterionEn } from './criterion-labels.ts'
 import type { LoopFlow } from '../panel/types.ts'
 import type { BudgetLimits, JobState } from '../wire.ts'
 
@@ -131,6 +134,9 @@ export interface ReportLabels {
   changesHeading: string
   reasonHeading: string
   pathsLabel: string
+  advisoryHeading?: string
+  decisionName?: (basis: import('../loop/decision.ts').DecisionBasis) => string
+  criterionLabel?: (key: keyof typeof criterionEn) => string
   signalHeading?: string
   signalName?: (name: string) => string
 }
@@ -169,6 +175,9 @@ export function buildAcceptanceReport(
   if (job.testGuard && job.testGuard !== 'off') {
     lines.push(`- ${labels.testGuard ?? 'Test guard'}: ${job.testGuard}`)
   }
+  function decisionLabel(basis: import('../loop/decision.ts').DecisionBasis) {
+    return labels.decisionName?.(basis) ?? {deterministic:'Host checks',model:'Reviewer decision',self:'Primary-model self-check'}[basis]
+  }
   function addSignals(signals: AcceptanceSignals) {
     for (const signal of signals ?? []) lines.push(`  - ${labels.signalName?.(signal.name) ?? signal.name}: ${Math.round(signal.rate * 100)}%`)
   }
@@ -182,7 +191,7 @@ export function buildAcceptanceReport(
     for (const item of job.acceptances) {
       const title = titles.get(item.taskId)
       const pathText = item.paths.length > 0 ? ` (${labels.pathsLabel}: ${item.paths.join(', ')})` : ''
-      lines.push(`- **${item.taskId}**${title ? ` · ${title}` : ''}: ${(item.score * 100).toFixed(1)}%${pathText}`)
+      lines.push(`- **${item.taskId}**${title ? ` · ${title}` : ''}: ${item.basis ? decisionLabel(item.basis) : item.score === null ? '—' : (item.score * 100).toFixed(1) + '%'}${pathText}`)
       const matched = reviews.flatMap(review => review.items ?? []).find(row => row.id === item.taskId && row.passed && row.result === item.result
         && row.score?.rate === item.score && JSON.stringify(row.evidenceIds) === JSON.stringify(item.evidenceIds))
       const guard = item.testGuard ?? matched?.testGuard
@@ -198,6 +207,17 @@ export function buildAcceptanceReport(
       addSignals(item.signals ?? matched?.score?.signals)
     }
   }
+  const overallDecision = reviews.find(review => review.stage === 'overall' && review.basis)
+  if (overallDecision?.basis) lines.push('', `- ${labels.heading}: ${decisionLabel(overallDecision.basis)}`)
+  const advisoryRows = [...job.acceptances.map(item=>({label:item.taskId, concerns:item.concerns})),
+    {label:labels.heading, concerns:overallDecision?.concerns}].filter(row=>row.concerns?.length)
+  if (advisoryRows.length) {
+    lines.push('', `## ${labels.advisoryHeading ?? 'Laya advisory'}`, '')
+    for (const row of advisoryRows) for (const note of row.concerns ?? []) lines.push(`- **${row.label}** · ${note}`)
+  }
+  const findings = [...job.acceptances.flatMap(item=>(item.hostFindings ?? []).map(finding=>({...finding,label:item.taskId}))),
+    ...(overallDecision?.hostFindings ?? []).map(finding=>({...finding,label:labels.heading}))]
+  for (const finding of findings) lines.push(`- **${finding.label}** · [${finding.code}] ${finding.text}`)
   const unaccepted = (flow?.tasks ?? []).filter(task => !job.acceptances.some(item => item.taskId === task.id))
   const pending = unaccepted.map(task => reviews.flatMap(review => review.items ?? []).find(row => row.id === task.id
     && row.result === task.result && JSON.stringify(row.evidenceIds) === JSON.stringify(task.evidenceIds))).filter(row => row?.score?.signals?.length)
@@ -206,6 +226,47 @@ export function buildAcceptanceReport(
     lines.push('', `## ${labels.signalHeading ?? 'Acceptance signals'}`, '')
     for (const row of pending) if (row) { lines.push(`- **${row.id}** · ${row.title}`); addSignals(row.score?.signals) }
     if (overall?.length) { lines.push(`- ${labels.heading}`); addSignals(overall) }
+  }
+  if (labels.criterionLabel) {
+    const label = labels.criterionLabel
+    const invalid = new Set([...job.revalidating, ...job.changes.map(change => change.taskId)])
+    const latest = reviews[0]
+    const current = latest && latest.seq >= (flow?.taskSeq ?? 0) ? latest : undefined
+    const sections: string[] = []
+    function addCriteria(title: string, rows?: readonly (CriterionResult | HostCriterionResult)[]) {
+      if (!rows?.length) return
+      sections.push(`- **${title}**`)
+      for (const row of rows) {
+        const status = label(`criterion_${row.status}`)
+        const source = label(row.source === 'host' ? 'criterionHost' : 'criterionModel')
+        const text = row.requirement.replace(/\r?\n/g, '\n    ')
+        const explanation = 'detail' in row ? row.detail : row.reason ? label(`criterion_${row.reason}`) : ''
+        const detail = explanation ? '\n    ' + explanation.replace(/\r?\n/g, '\n    ') : ''
+        sections.push(`  - ${status} · ${source} — ${text}${detail}`)
+        if ('checks' in row) for (const check of row.checks ?? []) {
+          sections.push(`    - ${check.file}`, ...check.tests.map(name => '      - ' + name.replace(/\r?\n/g, '\n        ')))
+        }
+      }
+    }
+    const sameJob = !flow?.jobId || flow.jobId === job.jobId
+    const tasks = sameJob ? flow?.tasks ?? [] : []
+    const acceptedById = new Map(job.acceptances.map(acceptance => [acceptance.taskId, acceptance]))
+    for (const task of tasks) {
+      const row = current?.items?.find(item => item.id === task.id && item.requirement === task.requirement
+        && item.title === task.title && item.status === task.status && item.result === task.result
+        && JSON.stringify(item.evidenceIds) === JSON.stringify(task.evidenceIds))
+      const freshDiagnosis = row && (!invalid.has(task.id) || (!row.passed && job.revalidating.includes(task.id)))
+      addCriteria(task.id, (freshDiagnosis ? row.hostCriterionResults ?? row.score?.criterionResults : undefined)
+        ?? (!invalid.has(task.id) ? acceptedById.get(task.id)?.criterionResults : undefined))
+    }
+    for (const row of job.acceptances) {
+      if (!invalid.has(row.taskId) && !tasks.some(task => task.id === row.taskId)) addCriteria(row.taskId, row.criterionResults)
+    }
+    const reopened = latest && flow?.reopenedByReviewSeq === latest.seq
+    if (latest?.stage === 'overall' && (reopened || (current && !invalid.size))) {
+      addCriteria(labels.heading, latest.hostCriterionResults ?? latest.score?.criterionResults)
+    }
+    if (sections.length) lines.push('', `## ${label('criterionHeading')}`, '', ...sections)
   }
   if (job.changes.length > 0) {
     lines.push('', `## ${labels.changesHeading}`, '')

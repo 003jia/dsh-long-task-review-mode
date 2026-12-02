@@ -12,6 +12,7 @@ export function fingerprint(task: LayaTaskItem, receipts: Record<string, string>
   return digest({ task: { id: task.id, title: task.title, requirement: task.requirement, status: task.status,
     result: task.result, evidenceIds: task.evidenceIds, dependsOn: task.dependsOn ?? [], affectedPaths: task.affectedPaths ?? [],
     critical: task.critical ?? false,...task.taskType==='opinion'?{taskType:'opinion'}:{},
+    ...(task.coverageExemptions?.length ? {coverageExemptions:task.coverageExemptions} : {}),
     ...(task.testEdits?.length ? { testEdits: task.testEdits } : {}) }, receipts: task.evidenceIds.map(id => [id, receipts[id] ?? null]) })
 }
 
@@ -56,7 +57,7 @@ export function displayedItems(state: ReviewState, threshold: number): LayaTaskA
   return state.tasks.map((task) => {
     const key = fingerprint(task, state.receipts), old = state.assessments[task.id], checksHash = digest(task.checks ?? [])
     return old?.fingerprint === key && (old.checksHash === undefined || old.checksHash === checksHash)
-      ? { ...old, checksHash, reused: true, passed: passes(old.score, threshold, task.critical, DIMENSION_FLOOR, state.signalGates ?? {}) }
+      ? { ...old, checksHash, reused: true, passed: old.basis === 'deterministic' ? old.passed : passes(old.score, threshold, task.critical, DIMENSION_FLOOR, state.signalGates ?? {}) }
       : { ...task, fingerprint: key, checksHash, score: null,
         passed: false, reason: task.status === 'completed' ? 'Awaiting item assessment.' : 'This task is not completed.', reused: false }
   })

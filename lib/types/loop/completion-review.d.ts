@@ -21,9 +21,12 @@ interface PreviousWork {
     exception: ReviewState['exception'];
 }
 export interface ReviewState {
+    latestPlanSeq: number;
     evidenceFormat: 1 | 2;
     signalGates: Record<string, number>;
     protocolKey: string;
+    /** Missing-literal groups already reported once; a repeat becomes a review note, not another block. */
+    literalBlocks: string[];
     writes: Record<string, number>;
     jobId: string | null;
     feedback: FeedbackInput | null;
@@ -57,6 +60,11 @@ export interface ReviewState {
     }>;
     receipts: Record<string, string>;
     receiptCommands: Record<string, string>;
+    latestCommandReceipts: Record<string, {
+        id: string;
+        text: string;
+    }>;
+    trackCommandReceipts: boolean;
     skipBaselines: Record<string, number>;
     editedPaths: string[];
     dirtyPaths: string[];
@@ -83,7 +91,6 @@ export interface ReviewState {
 }
 declare module '@deepseek-ai/dsh-session-projection' {
 }
-/** The primary model owns the plan; Laya supplies optional independent judgments through the existing MCP connection. */
 export declare class CompletionReviews extends Service {
     private readonly config;
     /** Commands approved for the current job; one confirmation covers every assessment of that command. */
@@ -154,6 +161,8 @@ export declare class CompletionReviews extends Service {
     private behaviorGate;
     /** A deterministic counterexample can reopen its task without inventing a tool receipt or model score. */
     private holdBehavior;
+    /** Remember literal groups that already blocked once, so a repeat becomes a review note. */
+    private persistLiteralBlocks;
     private runItemChecks;
     /** Receipts recorded after the cited ones, so later failures cannot hide behind an early pass. */
     private autoReceipts;
@@ -163,6 +172,7 @@ export declare class CompletionReviews extends Service {
     private itemEvidence;
     /** Overall evidence: per-item summaries, uncited recent receipts and bounded deliverable evidence. */
     private overallEvidence;
+    private inspectDelivery;
     private assessItem;
     private selfAssess;
     /** Candidate/evidence key shared by the borderline record and its one-shot arbitration. */

@@ -6,7 +6,7 @@ import {join} from 'node:path'
 import {formalRequire} from './formal-imports.mjs'
 const {credentialRef}=await import(formalRequire.resolve('@deepseek-ai/dsh-credentials'))
 export async function checkReviewers({ctx,root,service,peer,owner,user,run,plan,local}){
- const checks=[],requests=[],secret=['fixture-reviewer','credential-for-test'].join('-');let mode='valid',responseModel='jev-fixture-1'
+ const checks=[],requests=[],secret='fixture-JEV-credential-not-for-production';let mode='valid',responseModel='jev-fixture-1'
  const server=createServer(async(req,res)=>{
   const chunks=[];for await(const c of req)chunks.push(c)
   const body=JSON.parse(Buffer.concat(chunks));requests.push(body);assert.equal(req.headers.authorization,'Bearer '+secret)

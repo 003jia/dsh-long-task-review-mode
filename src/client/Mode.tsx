@@ -131,9 +131,11 @@ export function Mode({ sessionId, useProjection, useSessionStatus, act, open, t 
       testGuard: t('reportTestGuard'),
       assessments: t('reportAssessments'),
       acceptedHeading: t('reportAccepted'),
+      advisoryHeading:t('advisoryHeading'), decisionName:basis=>t(`decision_${basis}`),
       none: t('reportNone'),
       changesHeading: t('reportChanges'),
       reasonHeading: t('reason'),
+      criterionLabel: key => t(key),
       pathsLabel: t('reportPaths'), signalHeading:t('signalReports'), signalName:name => signalLabel(name,t),
     }, flow)
     downloadMarkdown(`long-task-${job.jobId ?? 'report'}.md`, content)

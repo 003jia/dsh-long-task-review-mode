@@ -607,3 +607,75 @@ test('0.7.0 Settings testGuard gate default, BudgetMeter cost cell, failedDimens
   assert.match(panelView.container.querySelector('[data-failed-dimensions]').textContent, /执行证据 35% < 50%/)
   assert.ok(panelView.container.querySelector('[data-test-guard="blocked"]'), 'renders testGuard blocked badge')
 })
+
+test('clause feedback keeps each quotation, status and source together and hides superseded rows', async t => {
+  const env = await setupUiEnv(t)
+  const job = makeJob({phase: 'paused', acceptances: []})
+  const task = {id:'T1', title:'积分函数', requirement:'按积分规则返回结果', status:'completed', result:'已提交', evidenceIds:['10']}
+  const modelRows = [
+    {requirement:'正整数乘三', status:'satisfied', source:'laya', checks:[{file:'acceptance/points.test.mjs',tests:['points(1) = 3']}]},
+    {requirement:'负整数乘三', status:'unmet', source:'laya'},
+    {requirement:'零返回零', status:'insufficient', source:'host', reason:'unbound_evidence'},
+  ]
+  const item = {...task, passed:false, reused:false, reason:'', score:{rate:.5, criterionResults:modelRows}}
+  const review = {seq:20, turn:2, step:1, attempt:1, at:2500, threshold:70, maxRepairs:3,
+    outcome:'repair', error:null, reviewer:'laya', stage:'tasks', items:[item], score:null}
+  const flow = makeFlow({tasks:[task], reviews:[review]})
+  const props = {sessionId:'clause-panel', useProjection:key=>key==='long-task-job'?job:key==='claude-loop-flow'?flow:undefined,
+    useSession:select=>select({openState:'ready'}), useSessionStatus:select=>select(new Map()),
+    useTabInfo:()=>({tab:{actions:{close(){}}}}), ...env.panelInject(), t:key=>env.dictionaries.loopFlow.zh[key]}
+  const element = () => env.React.createElement(env.PanelComponent, props)
+  const view = env.render(element())
+  const group = () => view.getByRole('region',{name:'逐条验收'})
+  const rows = () => env.within(group()).getAllByRole('listitem').map(row=>row.textContent)
+  assert.deepEqual(rows(), ['正整数乘三满足Laya 判断（参考）查看已执行的测试acceptance/points.test.mjspoints(1) = 3','负整数乘三不满足Laya 判断（参考）','零返回零证据不足宿主检查缺少与这条要求对应的独立验收回执。'])
+  item.score = null
+  item.hostCriterionResults = [{requirement:'负整数乘三',status:'unmet',source:'host',detail:'points(-3) 实际 -6，期望 -9'}]
+  view.rerender(element())
+  assert.deepEqual(rows(), ['负整数乘三不满足宿主检查points(-3) 实际 -6，期望 -9'])
+  job.phase = 'done'
+  view.rerender(element())
+  env.fireEvent.click(view.getByRole('button',{name:'导出报告'}))
+  job.phase = 'paused'
+  assert.match(await env.downloads[0].text(), /逐条验收[\s\S]*不满足 · 宿主检查 — 负整数乘三[\s\S]*实际 -6，期望 -9/)
+  flow.taskSeq = 21
+  view.rerender(element())
+  assert.equal(view.container.querySelector('[aria-label="逐条验收"]'),null)
+
+  flow.reviews = [{...review, seq:22, stage:'overall', items:[], hostCriterionResults:item.hostCriterionResults}]
+  view.rerender(element())
+  assert.deepEqual(Array.from(view.container.querySelectorAll('[aria-label="逐条验收"] li'), row=>row.textContent), ['负整数乘三不满足宿主检查points(-3) 实际 -6，期望 -9'])
+  job.revalidating = ['T1']
+  view.rerender(element())
+  assert.equal(view.container.querySelector('[aria-label="逐条验收"]'),null)
+  flow.taskSeq = 23
+  flow.reopenedByReviewSeq = 22
+  view.rerender(element())
+  assert.equal(view.container.querySelectorAll('[aria-label="逐条验收"] li').length,1)
+  job.revalidating = []
+  flow.reopenedByReviewSeq = null
+  flow.reviews = [{...review, items:[{...item, hostCriterionResults:undefined}], seq:23}]
+  view.rerender(element())
+  assert.equal(view.container.querySelector('[aria-label="逐条验收"]'),null)
+})
+
+test('completion details and Markdown export show host decisions and separate Laya advice', async t => {
+  const env=await setupUiEnv(t)
+  const note='Laya 40.0%: evidence gap'
+  const base=makeJob({phase:'done'})
+  const job={...base,acceptances:base.acceptances.map((item,index)=>({...item,basis:'deterministic',concerns:index ? [] : [note]}))}
+  const sample=makeFlow()
+  const flow={...sample,tasks:sample.tasks.slice(0,2),
+    reviews:[{stage:'overall',basis:'deterministic',outcome:'passed',concerns:['Laya timeout'],score:null}]}
+  const view=env.render(env.React.createElement(env.PanelComponent,{
+    sessionId:'decision',useProjection:key=>key==='long-task-job'?job:key==='claude-loop-flow'?flow:undefined,
+    useSession:select=>select({openState:'ready'}),useSessionStatus:select=>select(new Map()),
+    useTabInfo:()=>({tab:{actions:{close(){}}}}),...env.panelInject(),t:key=>env.dictionaries.loopFlow.zh[key],
+  }))
+  env.fireEvent.click(view.getByRole('button',{name:'查看明细'}))
+  const dialog=view.getByRole('dialog')
+  assert.match(dialog.textContent,/宿主执行的检查/)
+  assert.match(dialog.textContent,/Laya 复核意见.*40\.0%.*Laya timeout/)
+  env.fireEvent.click(env.within(dialog).getByRole('button',{name:'导出报告'}))
+  assert.match(await env.downloads[0].text(),/宿主执行的检查[\s\S]*Laya 复核意见[\s\S]*40\.0%[\s\S]*Laya timeout/)
+})

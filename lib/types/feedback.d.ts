@@ -5,8 +5,8 @@ export declare const feedbackDecision: z.ZodObject<{
     id: z.ZodString;
     action: z.ZodEnum<{
         continue: "continue";
-        new: "new";
         revise: "revise";
+        new: "new";
         discuss: "discuss";
     }>;
     reason: z.ZodString;
@@ -39,8 +39,8 @@ declare const feedbackRecord: z.ZodDiscriminatedUnion<[z.ZodObject<{
         id: z.ZodString;
         action: z.ZodEnum<{
             continue: "continue";
-            new: "new";
             revise: "revise";
+            new: "new";
             discuss: "discuss";
         }>;
         reason: z.ZodString;

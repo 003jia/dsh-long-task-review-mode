@@ -102,6 +102,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   mkdirSync(dirname(outPath), { recursive: true })
   writeFileSync(outPath, renderCalibrationMarkdown(current, comparison))
   console.log('Wrote calibration markdown report: ' + outPath)
+  const metrics = current.thresholdMetrics ?? evaluateThreshold(current.details ?? [], (current.threshold ?? 70) / 100, 'rate')
+  if (!metrics.gates.tprPass || !metrics.gates.fprPass || !metrics.gates.stabilityPass) {
+    console.error('Calibration did not meet TPR, FPR or repeat stability targets: ' + JSON.stringify(metrics.gates))
+    process.exitCode = 1
+  }
   if (comparison && !comparison.passed && !values['allow-regression']) {
     console.error('Calibration regression exceeded ' + (maxDrop * 100).toFixed(1) + '%: ' + JSON.stringify(comparison.regressions))
     process.exit(1)

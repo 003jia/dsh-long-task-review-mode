@@ -1,6 +1,8 @@
 /** Validated Remote codecs shared by the installed Host and Client. */
 import { z } from 'zod'
 import {signalSchema} from '../reviewer-signals.ts'
+import {criterionResultSchema} from './criterion-results.ts'
+import {hostCriterionResultSchema} from '../loop/criterion-feedback.ts'
 import type { InvocationDescriptor, TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import type { LayaRequestId, LayaRequest, LayaSettings, LayaView, LayaResult, LayaCompletionReview, LayaCompletionScore } from './types.ts'
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types'
@@ -28,7 +30,7 @@ export const requestSchema: z.ZodType<LayaRequest> = z.object({
   'Candidate names must be unique.')
 /** Validates completion results crossing MCP and durable session boundaries. */
 export const completionScoreSchema: z.ZodType<LayaCompletionScore> = z.object({
-
+  criterionResults: z.array(criterionResultSchema).optional(),
   signals: z.array(signalSchema).optional(), signalElapsedMs: z.number().nonnegative().optional(),
   rate: z.number().min(0).max(1),
   dimensions: z.array(z.object({ name: z.enum(['coverage', 'constraints', 'evidence']), rate: z.number().min(0).max(1) })),
@@ -46,11 +48,13 @@ export const completionReviewSchema: z.ZodType<LayaCompletionReview> = z.object(
   reviewer:z.enum(['laya','jev','subagent','primary']).optional(),
   outcome: z.enum(['progress', 'passed', 'repair', 'blocked', 'error', 'borderline']), error: z.string().nullable(), requirement: z.string(), output: z.string(), evidence: z.array(z.string()),
   score: completionScoreSchema.nullable(),
+  hostCriterionResults: z.array(hostCriterionResultSchema).optional(),
   policy: z.enum(['task-items-v1','task-items-v2']).optional(), stage: z.enum(['tasks', 'overall']).optional(),
   passedItems: z.number().int().nonnegative().optional(), totalItems: z.number().int().nonnegative().optional(),
   items: z.array(z.object({ id: z.string(), title: z.string(), requirement: z.string(),
     status: z.enum(['pending', 'in_progress', 'completed']), result: z.string(), evidenceIds: z.array(z.string()),
     fingerprint: z.string(), score: completionScoreSchema.nullable(), passed: z.boolean(), reason: z.string(), reused: z.boolean(),
+    hostCriterionResults: z.array(hostCriterionResultSchema).optional(),
   })).optional(),
 })
 const viewSchema: z.ZodType<LayaView> = z.object({

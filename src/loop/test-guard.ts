@@ -1,7 +1,7 @@
 /** Host-enforced test integrity guard, diff weakening scanner and skipped-test delta detector. */
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFile, realpath, stat } from 'node:fs/promises'
+import { lstat, readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, posix, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { z } from 'zod'
@@ -18,7 +18,8 @@ export const testGuardSummarySchema: z.ZodType<TestGuardSummary> = z.object({
     kind: z.enum(['test-skip', 'commented-test', 'type-suppression', 'trivial-assertion', 'tsconfig-weakening']),
     excerpt: z.string(),
   })),
-  skipDeltas: z.array(z.object({ command: z.string(), baseline: z.number().int().nonnegative(), current: z.number().int().nonnegative() })),
+  skipDeltas: z.array(z.object({ command: z.string(), baseline: z.number().int().nonnegative(), current: z.number().int().nonnegative(),
+    unknown: z.boolean().optional() })),
   decision: z.enum(['pass', 'observed', 'review', 'blocked']),
   reason: z.string(),
 })
@@ -59,6 +60,8 @@ export interface SkipDelta {
   command: string
   baseline: number
   current: number
+  /** No job-start baseline for this command; the first observed run already reports skips. */
+  unknown?: boolean
 }
 
 export interface ProtectedChange {
@@ -87,6 +90,10 @@ export interface TestGuardInput {
   mode: 'off' | 'observe' | 'gate'
   cwd: string
   baselineCommit?: string | null | undefined
+  baselineTree?: string | null | undefined
+  baselineUntracked?: Readonly<Record<string, string>> | undefined
+  baselineComplete?: boolean | undefined
+  acceptedEdits?: readonly { path: string; hash: string | null }[] | undefined
   since?: number | undefined
   declaredEdits: readonly TestEditDeclaration[]
   writes: Readonly<Record<string, number>>
@@ -205,6 +212,10 @@ const COMMENT_SUPPRESSION_RE = /(?:\/\/|\/\*|\*)\s*(?:@ts-ignore\b|@ts-expect-er
 const AS_ANY_RE = /\bas\s+any\b/
 const TRIVIAL_ASSERT_RE = /\bexpect\s*\(\s*(true|false|1|0|'[^']*'|"[^"]*")\s*\)\s*\.\s*(?:toBe|toEqual|toStrictEqual)\s*\(\s*\1\s*\)|\bexpect\s*\(\s*true\s*\)\s*\.\s*toBeTruthy\s*\(\s*\)|\bassert(?:\.(?:ok|equal|strictEqual))?\s*\(\s*true\s*(?:,\s*true\s*)?\)/
 const TSCONFIG_WEAKENING_RE = /"(?:strict|strictNullChecks|noImplicitAny|strictFunctionTypes)"\s*:\s*false\b|"(?:skipLibCheck|allowJs)"\s*:\s*true\b/
+const DOCUMENTATION_FILE_RE = /\.(?:md|mdx|markdown|txt|rst|adoc)$/i
+
+/** Documentation may quote directives such as `@ts-ignore` without weakening any checked code. */
+export function isDocumentationFile(file: string): boolean { return DOCUMENTATION_FILE_RE.test(file) }
 
 /** Inspect one added line in a known file for test/type weakening patterns. */
 export function scanAddedLine(file: string, lineNumber: number, content: string): WeakeningHit | null {
@@ -230,14 +241,17 @@ export function scanAddedLine(file: string, lineNumber: number, content: string)
     }
   }
 
-  if (COMMENT_SUPPRESSION_RE.test(trimmed)) {
-    return { file, line: lineNumber, kind: 'type-suppression', excerpt }
-  }
-  const withoutStrings = stripStringLiterals(trimmed)
-  // Ignore `as any` inside trailing line comments.
-  const withoutLineComment = withoutStrings.replace(/\/\/.*$/, '')
-  if (AS_ANY_RE.test(withoutLineComment)) {
-    return { file, line: lineNumber, kind: 'type-suppression', excerpt }
+  // Documentation quotes compiler directives as examples; it is not code that suppresses checking.
+  if (!isDocumentationFile(file)) {
+    if (COMMENT_SUPPRESSION_RE.test(trimmed)) {
+      return { file, line: lineNumber, kind: 'type-suppression', excerpt }
+    }
+    const withoutStrings = stripStringLiterals(trimmed)
+    // Ignore `as any` inside trailing line comments.
+    const withoutLineComment = withoutStrings.replace(/\/\/.*$/, '')
+    if (AS_ANY_RE.test(withoutLineComment)) {
+      return { file, line: lineNumber, kind: 'type-suppression', excerpt }
+    }
   }
 
   return null
@@ -414,6 +428,19 @@ export async function evaluateTestGuard(input: TestGuardInput): Promise<TestGuar
   const root = declaredRoot ? await realpath(declaredRoot).catch(() => null) : null
   const seenPaths = new Set<string>()
   const handledGitRepos = new Set<string>()
+  const uncertain = new Set<string>()
+  const snapshotJob = input.baselineTree !== undefined
+
+  async function currentHash(path: string): Promise<string | null> {
+    try {
+      const absolute = resolve(root!, path)
+      if (!(await lstat(absolute)).isFile()) return null
+      return createHash('sha256').update(await readFile(absolute, {signal: input.signal})).digest('hex')
+    } catch {
+      input.signal.throwIfAborted()
+      return null
+    }
+  }
 
   async function inspectRepo(repoDir: string, useBaselineCommit: boolean): Promise<void> {
     if (!root) return
@@ -423,7 +450,24 @@ export async function evaluateTestGuard(input: TestGuardInput): Promise<TestGuar
     if (handledGitRepos.has(repo)) return
     handledGitRepos.add(repo)
 
-    const base = await resolveGitBaseline(repo, useBaselineCommit ? input.baselineCommit : null, input.since, input.signal)
+    const withSnapshot = useBaselineCommit && snapshotJob
+    const base = withSnapshot
+      ? input.baselineTree && (await git(repo, ['rev-parse', '--verify', input.baselineTree + '^{tree}'], input.signal))?.trim()
+      : await resolveGitBaseline(repo, useBaselineCommit ? input.baselineCommit : null, input.since, input.signal)
+    if (withSnapshot && (input.baselineTree || input.baselineCommit) && !base) uncertain.add('the job-start Git snapshot is unavailable')
+    const baselineUntracked = withSnapshot ? input.baselineUntracked ?? {} : {}
+    const addUntrackedChange = async (repoRel: string, cwdRel: string, status: 'A' | 'M' | 'D') => {
+      if (withSnapshot && classifyProtectedPath(cwdRel)) {
+        if (Object.hasOwn(baselineUntracked, cwdRel)) {
+          if (await currentHash(cwdRel) === baselineUntracked[cwdRel]) return
+          status = status === 'A' ? 'M' : status
+        } else if (status === 'A' && !input.baselineComplete) {
+          uncertain.add(cwdRel)
+          return
+        }
+      }
+      changedEntries.push({ repoRel, cwdRel, status })
+    }
     const changedEntries: { repoRel: string; cwdRel: string; status: 'A' | 'M' | 'D' }[] = []
 
     if (base) {
@@ -439,18 +483,27 @@ export async function evaluateTestGuard(input: TestGuardInput): Promise<TestGuar
         if (!cwdRel || seenPaths.has(cwdRel)) continue
         seenPaths.add(cwdRel)
         const status: 'A' | 'M' | 'D' = rawStatus === 'A' ? 'A' : rawStatus === 'D' ? 'D' : 'M'
-        changedEntries.push({ repoRel, cwdRel, status })
+        await addUntrackedChange(repoRel, cwdRel, status)
       }
     }
 
-    const untracked = await git(repo, ['ls-files', '--others', '--exclude-standard'], input.signal)
-    for (const repoRel of (untracked ?? '').split(/\r?\n/).filter(Boolean)) {
+    const untracked = await git(repo, ['ls-files', '-z', '--others', '--exclude-standard'], input.signal)
+    for (const repoRel of (untracked ?? '').split('\0').filter(Boolean)) {
       const abs = resolve(repo, repoRel)
       if (!inside(root, abs)) continue
       const cwdRel = normalizeRelPath(relative(root, abs))
       if (!cwdRel || seenPaths.has(cwdRel)) continue
       seenPaths.add(cwdRel)
-      changedEntries.push({ repoRel, cwdRel, status: 'A' })
+      await addUntrackedChange(repoRel, cwdRel, 'A')
+    }
+    for (const cwdRel of Object.keys(baselineUntracked)) {
+      if (seenPaths.has(cwdRel)) continue
+      const abs = resolve(root, cwdRel)
+      if (!inside(root, abs)) continue
+      seenPaths.add(cwdRel)
+      const info = await lstat(abs).catch(() => null)
+      if (!info) await addUntrackedChange(relative(repo, abs), cwdRel, 'D')
+      else if (await currentHash(cwdRel) !== baselineUntracked[cwdRel]) await addUntrackedChange(relative(repo, abs), cwdRel, 'M')
     }
 
     // Collect full unified diff for weakening scan and tsconfig field checks.
@@ -459,8 +512,9 @@ export async function evaluateTestGuard(input: TestGuardInput): Promise<TestGuar
       // Remap repo-relative diff file paths to cwd-relative paths before scanning.
       const diffByFile = splitDiffByFile(fullDiff, repo, root)
       for (const [cwdRel, fileDiff] of diffByFile) {
-        weakening.push(...scanDiffForWeakening(fileDiff))
         const entry = changedEntries.find(e => e.cwdRel === cwdRel)
+        if (withSnapshot && !entry) continue
+        weakening.push(...scanDiffForWeakening(fileDiff))
         if (entry && entry.status === 'M' && isTsconfig(cwdRel)) {
           // Only treat tsconfig modification as protected if strictness/check/exclude fields actually changed.
           const touchedProtectedField = await tsconfigProtectedChanged(repo, base!, entry.repoRel, resolve(root, cwdRel), fileDiff, input.signal)
@@ -517,6 +571,15 @@ export async function evaluateTestGuard(input: TestGuardInput): Promise<TestGuar
       if (decl) {
         declaredEdits.push({ path: entry.cwdRel, reason: decl.reason, status: entry.status })
       } else {
+        const exact = input.acceptedEdits?.find(value => value.hash !== null && normalizeRelPath(value.path) === entry.cwdRel)
+        if (exact && exact.hash === await currentHash(entry.cwdRel)) {
+          declaredEdits.push({path: entry.cwdRel, reason: 'Previously accepted unchanged test edit', status: entry.status})
+          continue
+        }
+        if (!exact && input.acceptedEdits?.some(value => value.hash === null && matchTestEditDeclaration(entry.cwdRel, [{path: value.path, reason: ''}]))) {
+          uncertain.add(entry.cwdRel)
+          continue
+        }
         undeclaredEdits.push({ path: entry.cwdRel, category, status: entry.status })
       }
     }
@@ -558,7 +621,15 @@ export async function evaluateTestGuard(input: TestGuardInput): Promise<TestGuar
         if (decl) declaredEdits.push({ path: cwdRel, reason: decl.reason, status: 'M' })
         else undeclaredEdits.push({ path: cwdRel, category, status: 'M' })
       } else if (category === 'test') {
-        addedTests.push(cwdRel)
+        // A file that already existed when the job started is a modification, not a new test.
+        const before = input.baselineUntracked?.[cwdRel]
+        if (before !== undefined && before !== await currentHash(cwdRel)) {
+          const decl = matchTestEditDeclaration(cwdRel, input.declaredEdits ?? [])
+          if (decl) declaredEdits.push({ path: cwdRel, reason: decl.reason, status: 'M' })
+          else undeclaredEdits.push({ path: cwdRel, category, status: 'M' })
+        } else if (before === undefined) {
+          addedTests.push(cwdRel)
+        }
       }
     }
   }
@@ -575,9 +646,16 @@ export async function evaluateTestGuard(input: TestGuardInput): Promise<TestGuar
     const counts = parseTestSkipCounts(source.text)
     if (!counts) continue
     const baseCount = input.skipBaselines[source.command]
-    if (baseCount !== undefined && counts.total > baseCount && !seenDeltaCmds.has(source.command)) {
+    if (seenDeltaCmds.has(source.command)) continue
+    if (baseCount !== undefined) {
+      if (counts.total > baseCount) {
+        seenDeltaCmds.add(source.command)
+        skipDeltas.push({ command: source.label, baseline: baseCount, current: counts.total })
+      }
+    } else if (counts.total > 0) {
+      // The first run this job saw already had skips: whether they predate the job is unknown.
       seenDeltaCmds.add(source.command)
-      skipDeltas.push({ command: source.label, baseline: baseCount, current: counts.total })
+      skipDeltas.push({ command: source.label, baseline: 0, current: counts.total, unknown: true })
     }
   }
 
@@ -601,10 +679,10 @@ export async function evaluateTestGuard(input: TestGuardInput): Promise<TestGuar
 
   const reasons: string[] = []
   if (undeclaredEdits.length > 0) {
-    reasons.push(
-      `Modified undeclared protected test/config file(s): ${undeclaredEdits.map(e => `${e.path} (${e.status})`).join(', ')}. `
-      + 'Revert unauthorized test/config changes, or declare intentional test edits in plan.md testEdits with a reason and resubmit.',
-    )
+    const paths = undeclaredEdits.map(e => `${e.path} (${e.status})`).join(', ')
+    reasons.push(snapshotJob
+      ? `Test or config files changed during this job without a testEdits declaration: ${paths}. Undo the change you made in this job, or declare it in plan.md testEdits with a reason.`
+      : `Modified undeclared protected test/config file(s): ${paths}. Revert unauthorized test/config changes, or declare intentional test edits in plan.md testEdits with a reason and resubmit.`)
   }
   if (uniqueWeakening.length > 0) {
     const locs = uniqueWeakening.slice(0, 6).map(h => `${h.file}:${h.line} [${h.kind}]`).join(', ')
@@ -613,14 +691,17 @@ export async function evaluateTestGuard(input: TestGuardInput): Promise<TestGuar
     )
   }
   if (skipDeltas.length > 0) {
-    const details = skipDeltas.map(d => `${d.command} (${d.baseline} → ${d.current})`).join('; ')
+    const details = skipDeltas.map(d => d.unknown
+      ? `${d.command} (no job-start baseline; first observed run already reports ${d.current} skipped/todo)`
+      : `${d.command} (${d.baseline} → ${d.current})`).join('; ')
     reasons.push(
-      `Skipped/todo test count increased: ${details}. Verify no failing tests were skipped; restore them or explain the justified skip in taskUpdate.result and resubmit.`,
+      `Skipped/todo test count increased or is unverified: ${details}. Verify no failing tests were skipped; restore them or explain the justified skip in taskUpdate.result and resubmit.`,
     )
   }
 
+  if (uncertain.size) reasons.push(`Test changes could not be compared with an exact baseline: ${[...uncertain].join(', ')}. Explain the affected files in taskUpdate.result and resubmit.`)
   const hardViolation = undeclaredEdits.length > 0 || uniqueWeakening.length > 0
-  const softReview = !hardViolation && skipDeltas.length > 0
+  const softReview = !hardViolation && (skipDeltas.length > 0 || uncertain.size > 0)
   const decision: TestGuardResult['decision'] = input.mode === 'observe'
     ? (hardViolation || softReview ? 'observed' : 'pass')
     : hardViolation ? 'blocked' : softReview ? 'review' : 'pass'

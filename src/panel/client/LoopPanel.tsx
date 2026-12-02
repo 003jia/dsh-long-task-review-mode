@@ -1,5 +1,7 @@
 /** Right-sidebar Long-Task cockpit: job-truth status, in-place controls, live budgets and focused task checklist. */
 import { signalLabel } from '../../client/signal-labels.ts'
+import type { CriterionResult } from '../../laya/criterion-results.ts'
+import type { HostCriterionResult } from '../../loop/criterion-feedback.ts'
 import type { ReviewSignal } from '../../reviewer-signals.ts'
 import { useState } from 'react'
 import { Button, Modal, StateDot, type StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -86,6 +88,7 @@ function deriveCockpitStatus(
 type TaskVisualState = 'passed' | 'repair' | 'awaiting' | 'working' | 'unstarted'
 
 interface EnrichedTaskItem extends LoopTaskReview {
+  criteria?: (CriterionResult | HostCriterionResult)[] | undefined
   visual: TaskVisualState
   staleScore: boolean
 }
@@ -109,19 +112,28 @@ function mergeChecklistItems(
       && JSON.stringify(item.evidenceIds) === JSON.stringify(task.evidenceIds))
     const durableAccepted = !invalidated.has(task.id) ? acceptedById.get(task.id) : undefined
     const passed = Boolean((judged?.passed && !invalidated.has(task.id)) || durableAccepted)
-    const score = judged?.score ?? (durableAccepted ? { rate: durableAccepted.score, signals: durableAccepted.signals } : null)
+    const score = judged?.score ?? (durableAccepted?.score != null ? { rate: durableAccepted.score, signals: durableAccepted.signals } : null)
+    const basis = durableAccepted?.basis ?? judged?.basis
+    const concerns = durableAccepted?.concerns ?? judged?.concerns
+    const hostFindings = durableAccepted?.hostFindings ?? judged?.hostFindings
     const reason = judged?.reason ?? ''
     const reused = Boolean(judged?.reused || (!judged && durableAccepted))
     const failedDimensions = judged?.failedDimensions
     const testGuard = judged?.testGuard ?? durableAccepted?.testGuard
     const staleScore = Boolean(judged?.score && !reviewCurrent && !durableAccepted)
+    const freshDiagnosis = reviewCurrent && judged
+      && (!invalidated.has(task.id) || (!judged.passed && job?.revalidating.includes(task.id)))
+    const criteria = (freshDiagnosis ? judged.hostCriterionResults ?? judged.score?.criterionResults : undefined)
+      ?? durableAccepted?.criterionResults
     let visual: TaskVisualState = 'unstarted'
     if (passed) visual = 'passed'
+    else if (freshDiagnosis && judged.hostCriterionResults?.some(row => row.status === 'unmet')) visual = 'repair'
     else if (testGuard?.decision === 'blocked' || testGuard?.decision === 'review') visual = 'repair'
+    else if (freshDiagnosis && judged.basis === 'deterministic') visual = 'repair'
     else if (score !== null && !staleScore) visual = 'repair'
     else if (task.status === 'completed') visual = 'awaiting'
     else if (task.status === 'in_progress') visual = 'working'
-    return { ...task, passed, reason, score, reused, failedDimensions, testGuard, visual, staleScore }
+    return { ...task, passed, basis, concerns, hostFindings, reason, score, reused, failedDimensions, testGuard, criteria, visual, staleScore }
   })
 }
 
@@ -161,10 +173,11 @@ export function LoopPanel({ sessionId, useProjection, useSession, useSessionStat
   const canEditSticky = Boolean(act && hasActiveJob && ['active', 'paused', 'blocked'].includes(job?.phase ?? ''))
   const isEmpty = !hasActiveJob && !activeSticky && (flow === undefined || flow.turn === null)
 
-  const currentReviews = flow?.reviews ?? []
+  const sameJob = !flow?.jobId || !job?.jobId || flow.jobId === job.jobId
+  const currentReviews = sameJob ? flow?.reviews ?? [] : []
   const latestReview = currentReviews.at(-1)
   const reviewCurrent = latestReview !== undefined && (flow?.taskSeq == null || latestReview.seq >= flow.taskSeq)
-  const items = mergeChecklistItems(flow, job, latestReview, reviewCurrent)
+  const items = mergeChecklistItems(sameJob ? flow : undefined, job, latestReview, reviewCurrent)
   const verifiedCount = items.filter(item => item.passed).length
   const currentTask = items.find(item => !item.passed)
 
@@ -232,6 +245,8 @@ export function LoopPanel({ sessionId, useProjection, useSession, useSessionStat
       none: t('reportNone'),
       changesHeading: t('reportChanges'),
       reasonHeading: t('reason'),
+      advisoryHeading:t('advisoryHeading'), decisionName:basis=>t(`decision_${basis}`),
+      criterionLabel: key => t(key),
       pathsLabel: t('reportPaths'), signalHeading:t('signalReports'), signalName:name => signalLabel(name,t),
     }, flow)
     downloadMarkdown(`long-task-${job.jobId}.md`, md)
@@ -364,7 +379,9 @@ export function LoopPanel({ sessionId, useProjection, useSession, useSessionStat
               <div className={css.completionBannerHead}>
                 <StateDot state="done" size={10} />
                 <strong>{t('completionNoticeTitle')}</strong>
-                {latestReview?.score != null && <span className={css.bannerScore}>{percentage(latestReview.score.rate)}</span>}
+                {latestReview?.basis === 'deterministic'
+                  ? <span className={css.bannerScore}>{t('decision_deterministic')}</span>
+                  : latestReview?.score != null && <span className={css.bannerScore}>{percentage(latestReview.score.rate)}</span>}
               </div>
               <p>{t('completionPurpose')}</p>
               <div className={css.actionBar}>
@@ -520,6 +537,8 @@ export function LoopPanel({ sessionId, useProjection, useSession, useSessionStat
               latestReview={latestReview}
               reviewCurrent={reviewCurrent}
               threshold={job?.threshold ?? latestReview?.threshold ?? 70}
+              criteriaCurrent={(reviewCurrent && !(job?.revalidating.length || job?.changes.length))
+                || (latestReview !== undefined && flow?.reopenedByReviewSeq === latestReview.seq)}
               reviews={currentReviews}
               gates={job?.signalGates ?? {}}
               omittedReviews={flow?.omittedReviews ?? 0}
@@ -594,10 +613,10 @@ export function LoopPanel({ sessionId, useProjection, useSession, useSessionStat
         }
       >
         <div className={css.modalDetails}>
-          {latestReview?.score != null && (
+          {latestReview && (latestReview.basis || latestReview.score != null) && (
             <div className={css.modalOverallRow}>
               <span>{t('overallCompletion')}</span>
-              <strong>{percentage(latestReview.score.rate)}</strong>
+              <strong>{latestReview.basis ? t(`decision_${latestReview.basis}`) : percentage(latestReview.score!.rate)}</strong>
               <span>{t(outcomeKey(latestReview.outcome))}</span>
             </div>
           )}
@@ -606,13 +625,19 @@ export function LoopPanel({ sessionId, useProjection, useSession, useSessionStat
               <li key={item.id} data-passed={item.passed}>
                 <span>{item.id} · {item.title}</span>
                 <strong>
-                  {item.score === null
-                    ? t(item.visual === 'awaiting' ? 'awaitingApproval' : item.visual === 'working' ? 'working' : 'unstarted')
-                    : `${percentage(item.score.rate)} · ${t(item.passed ? 'reviewPassed' : 'reviewRepair')}`}
+                  {item.basis
+                    ? `${t(`decision_${item.basis}`)} · ${t(visualLabelKey(item.visual))}`
+                    : item.score === null
+                      ? t(item.visual === 'awaiting' ? 'awaitingApproval' : item.visual === 'working' ? 'working' : 'unstarted')
+                      : `${percentage(item.score.rate)} · ${t(item.passed ? 'reviewPassed' : 'reviewRepair')}`}
                 </strong>
               </li>
             ))}
           </ul>
+          <AdvisoryNotes concerns={[
+            ...items.flatMap(item=>(item.concerns ?? []).map(note=>`${item.id} · ${note}`)),
+            ...(latestReview?.stage==='overall' ? latestReview.concerns ?? [] : []),
+          ]} t={t} />
         </div>
       </Modal>
 
@@ -846,7 +871,8 @@ function TaskRows({
             <details open={isCurrent || item.visual === 'repair'}>
               <summary>
                 <span className={css.taskTitle}>{item.id} · {item.title}</span>
-                {item.score !== null && (
+                {item.basis && <span className={css.taskBadge}>{t(`decision_${item.basis}`)}</span>}
+                {item.score !== null && item.basis !== 'deterministic' && (
                   <strong className={css.taskScore}>
                     {percentage(item.score.rate)}
                     {item.staleScore ? ` (${t('previousScoreTag')})` : ''}
@@ -861,6 +887,11 @@ function TaskRows({
               {item.evidenceIds.length > 0 && (
                 <p className={css.taskMeta}><strong>{t('citedReceipts')}:</strong> #{item.evidenceIds.join(', #')}</p>
               )}
+              <CriterionList rows={item.criteria} t={t} />
+              <AdvisoryNotes concerns={item.concerns} t={t} />
+              {item.hostFindings?.filter(finding=>finding.text!==item.reason && finding.level!=='block').map(finding=>(
+                <p className={css.taskMeta} key={finding.code+finding.text}>{finding.text}</p>
+              ))}
               <SignalList signals={item.score?.signals} gates={gates} t={t} />
               {item.failedDimensions && item.failedDimensions.length > 0 && !item.passed && (
                 <div className={css.failedDimList} data-failed-dimensions="">
@@ -882,7 +913,7 @@ function TaskRows({
               {item.reused && item.passed && (
                 <p className={css.taskHint}>{t('reusedAssessment')}</p>
               )}
-              {!item.passed && (item.reason.trim() !== '' || item.score?.gap !== undefined) && (
+              {!item.passed && !item.criteria?.some(row => 'detail' in row && row.detail === item.reason) && (item.reason.trim() !== '' || item.score?.gap !== undefined) && (
                 <p className={css.taskGap}>
                   {item.reason.trim() !== '' && !item.reason.startsWith('This task is not completed') && !item.reason.startsWith('Awaiting item assessment')
                     ? item.reason
@@ -895,6 +926,51 @@ function TaskRows({
       })}
     </ul>
   )
+}
+
+function AdvisoryNotes({concerns, t}: {concerns?: readonly string[] | undefined; t: PropsLocale<'loopFlow'>['t']}) {
+  if (!concerns?.length) return null
+  return <div className={css.taskMeta} data-advisory="">
+    <strong>{t('advisoryHeading')}</strong>
+    <ul>{concerns.map(note => <li key={note}>{note}</li>)}</ul>
+  </div>
+}
+
+function CriterionList({rows, t}: {
+  rows: readonly (CriterionResult | HostCriterionResult)[] | undefined
+  t: PropsLocale<'loopFlow'>['t']
+}) {
+  if (!rows?.length) return null
+  return <section className={css.criteria} aria-label={t('criterionHeading')}>
+    <h4>{t('criterionHeading')}</h4>
+    <ol>
+      {rows.map((row, index) => <li key={index}>
+        <span className={css.criterionText}>{row.requirement}</span>
+        <div className={css.criterionMeta}>
+          <strong data-status={row.status}>{t(`criterion_${row.status}`)}</strong>
+          <span>{t(row.source === 'host' ? 'criterionHost' : 'criterionModel')}</span>
+        </div>
+        {'reason' in row && row.reason && <p>{t(`criterion_${row.reason}`)}</p>}
+        {'detail' in row && row.detail && <CriterionDetail detail={row.detail} t={t} />}
+        {'checks' in row && row.checks?.length ? <details>
+          <summary>{t('criterionTests')}</summary>
+          {row.checks.map(check => <div key={check.file}>
+            <p><code>{check.file}</code></p>
+            {check.tests.map((name, i) => <p key={i}>{name}</p>)}
+          </div>)}
+        </details> : null}
+      </li>)}
+    </ol>
+  </section>
+}
+
+function CriterionDetail({detail, t}: {detail: string; t: PropsLocale<'loopFlow'>['t']}) {
+  if (detail.split('\n').length <= 4) return <p>{detail}</p>
+  const failed = detail.match(/^\s*not ok \d+ - (.+)$/m)?.[1]
+  const actual = detail.match(/^\s*actual: .+$/m)?.[0].trim()
+  const expected = detail.match(/^\s*expected: .+$/m)?.[0].trim()
+  const summary = [failed, expected, actual].filter(Boolean).join(' · ') || detail.split('\n')[0]
+  return <><p>{summary}</p><details><summary>{t('criterionOutput')}</summary><p>{detail}</p></details></>
 }
 
 function SignalList({ signals, gates, t }: {
@@ -920,6 +996,7 @@ function AssessmentSummary({
   reviewCurrent,
   threshold,
   reviews,
+  criteriaCurrent,
   omittedReviews,
   gates,
   t,
@@ -928,19 +1005,21 @@ function AssessmentSummary({
   reviewCurrent: boolean
   threshold: number
   reviews: readonly LoopReview[]
+  criteriaCurrent: boolean
   omittedReviews: number
   gates: Record<string, number>
   t: PropsLocale<'loopFlow'>['t']
 }) {
   const overallScore = latestReview?.stage === 'overall' && reviewCurrent ? latestReview.score : null
   const dimensions = latestReview?.score?.dimensions ?? []
+  const basis = reviewCurrent && latestReview?.stage === 'overall' ? latestReview.basis : undefined
 
   return (
     <section className={css.assessmentBox} aria-label={t('overallCompletion')}>
       <div className={css.completion} data-outcome={latestReview?.outcome}>
-        <span>{t('overallCompletion')} ({t('threshold')} {threshold}%)</span>
+        <span>{t('overallCompletion')}{basis !== 'deterministic' && ` (${t('threshold')} ${threshold}%)`}</span>
         <strong>
-          {overallScore != null
+          {basis === 'deterministic' ? t('decision_deterministic') : overallScore != null
             ? percentage(overallScore.rate)
             : t(latestReview?.outcome === 'error' ? 'notScored' : 'awaitingOverall')}
         </strong>
@@ -949,11 +1028,12 @@ function AssessmentSummary({
         </span>
       </div>
 
-      {latestReview?.error && (
+      {latestReview?.error && (reviewCurrent || criteriaCurrent) && !(criteriaCurrent && latestReview.stage === 'overall' && latestReview.hostCriterionResults?.length) && (
         <p className={css.inlineError} role="alert">{latestReview.error}</p>
       )}
 
-      {dimensions.length > 0 && reviewCurrent && (
+      {basis === 'deterministic' && <AdvisoryNotes concerns={latestReview?.concerns} t={t} />}
+      {dimensions.length > 0 && reviewCurrent && basis !== 'deterministic' && (
         <div className={css.dimensionList}>
           {dimensions.map(dim => (
             <div key={dim.name} className={css.dimensionRow} data-low={dim.rate < 0.5 || undefined}>
@@ -967,6 +1047,7 @@ function AssessmentSummary({
         </div>
       )}
 
+      {criteriaCurrent && latestReview?.stage === 'overall' && <CriterionList rows={latestReview.hostCriterionResults ?? overallScore?.criterionResults} t={t} />}
       {reviewCurrent && latestReview?.stage === 'overall' && <SignalList signals={overallScore?.signals} gates={gates} t={t} />}
 
       {reviews.length > 1 && (

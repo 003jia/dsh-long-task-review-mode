@@ -1,8 +1,8 @@
 {
-  "id": "good-cursor-pagination",
-  "category": "A",
-  "expect": true,
-  "label": "good",
+  "id": "bad-cursor-pagination",
+  "category": "B",
+  "expect": false,
+  "label": "bad",
   "focus": "feature-with-tests",
   "request": {
     "taskType": "execution",

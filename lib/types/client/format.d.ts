@@ -1,3 +1,4 @@
+import type { criterionEn } from './criterion-labels.ts';
 import type { LoopFlow } from '../panel/types.ts';
 import type { BudgetLimits, JobState } from '../wire.ts';
 /** Live calls in the current step are pending, not unresolved actions from a stopped run. */
@@ -45,6 +46,9 @@ export interface ReportLabels {
     changesHeading: string;
     reasonHeading: string;
     pathsLabel: string;
+    advisoryHeading?: string;
+    decisionName?: (basis: import('../loop/decision.ts').DecisionBasis) => string;
+    criterionLabel?: (key: keyof typeof criterionEn) => string;
     signalHeading?: string;
     signalName?: (name: string) => string;
 }

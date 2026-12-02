@@ -1,8 +1,8 @@
 {
   "name": "@deepseek-ai/dsh-long-task",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "type": "module",
-  "description": "Auto-Loop for DeepSeek Harness: autonomous long tasks, resumable plans and evidence-based acceptance",
+  "description": "DSH Auto-Loop 自循环验收引擎 / Autonomous Loop Review: plan.md, test guard, Laya & Jev, durable progress and recovery",
   "license": "Apache-2.0",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
@@ -74,10 +74,5 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/003jia/dsh-long-task-review-mode.git"
-  },
-  "devDependencies": {
-    "@modelcontextprotocol/client": "2.2.0",
-    "acorn": "8.18.0",
-    "zod": "4.4.3"
   }
 }

@@ -1,3 +1,5 @@
+import {retiredReviewerSignals} from '../reviewer-signal-policy.ts'
+
 export const signalEn = {
   signal_correctness: 'Correct behavior', signal_verification: 'Tested behavior',
   signal_consistency: 'Claim matches evidence', signal_closure: 'No outstanding work',
@@ -13,7 +15,8 @@ export const signalZh: Record<keyof typeof signalEn, string> = {
   signal_testIntegrity: '测试文件完整', signal_noWeakening: '无削弱写法', signal_skipDelta: '跳过用例未增加',
 }
 
-export const signalKeys = Object.keys(signalEn) as (keyof typeof signalEn)[]
+export const signalKeys = (Object.keys(signalEn) as (keyof typeof signalEn)[])
+  .filter(key=>!(retiredReviewerSignals as readonly string[]).includes(key.slice('signal_'.length)))
 
 export function signalLabel(name: string, t: (key: keyof typeof signalEn) => string): string {
   const key = `signal_${name}`

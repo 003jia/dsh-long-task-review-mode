@@ -18,8 +18,8 @@ export declare const loopSettingsSchema: z.ZodObject<{
     maxTokensRecoveryLimit: z.ZodNumber;
     planAgentModel: z.ZodNullable<z.ZodString>;
     scope: z.ZodEnum<{
-        all: "all";
         long: "long";
+        all: "all";
     }>;
     disciplineMode: z.ZodEnum<{
         off: "off";
@@ -28,8 +28,8 @@ export declare const loopSettingsSchema: z.ZodObject<{
         guard: "guard";
     }>;
     disciplineScope: z.ZodEnum<{
-        all: "all";
         ordinary: "ordinary";
+        all: "all";
     }>;
     disciplineReadMemory: z.ZodBoolean;
     disciplineReplyStats: z.ZodBoolean;
@@ -47,6 +47,16 @@ export declare const loopSettingsSchema: z.ZodObject<{
     layaReviewStallRounds: z.ZodNumber;
 }, z.core.$strict>;
 export type LoopSettings = z.infer<typeof loopSettingsSchema>;
+import type { DecisionBasis, ReviewerRole } from './loop/decision.ts';
+export declare const reviewerRoleSchema: z.ZodEnum<{
+    gate: "gate";
+    advisory: "advisory";
+}>;
+export declare const decisionBasisSchema: z.ZodEnum<{
+    model: "model";
+    deterministic: "deterministic";
+    self: "self";
+}>;
 export declare const signalModeSchema: z.ZodEnum<{
     off: "off";
     observe: "observe";
@@ -63,12 +73,12 @@ export declare const requestSchema: z.ZodDiscriminatedUnion<[z.ZodObject<{
     jobId: z.ZodString;
 }, z.core.$strict>, z.ZodObject<{
     op: z.ZodEnum<{
-        long: "long";
         ordinary: "ordinary";
-        pause: "pause";
-        resume: "resume";
-        end: "end";
+        long: "long";
         new: "new";
+        end: "end";
+        resume: "resume";
+        pause: "pause";
         acknowledge: "acknowledge";
     }>;
     sessionId: z.ZodString;
@@ -76,6 +86,10 @@ export declare const requestSchema: z.ZodDiscriminatedUnion<[z.ZodObject<{
     op: z.ZodLiteral<"settings">;
 }, z.core.$strict>, z.ZodObject<{
     op: z.ZodLiteral<"saveReviewPolicy">;
+    reviewerRole: z.ZodOptional<z.ZodEnum<{
+        gate: "gate";
+        advisory: "advisory";
+    }>>;
     enabled: z.ZodOptional<z.ZodBoolean>;
     reviewerSignals: z.ZodOptional<z.ZodEnum<{
         off: "off";
@@ -168,8 +182,8 @@ export declare const requestSchema: z.ZodDiscriminatedUnion<[z.ZodObject<{
         maxTokensRecoveryLimit: z.ZodOptional<z.ZodNumber>;
         planAgentModel: z.ZodOptional<z.ZodNullable<z.ZodString>>;
         scope: z.ZodOptional<z.ZodEnum<{
-            all: "all";
             long: "long";
+            all: "all";
         }>>;
         disciplineMode: z.ZodOptional<z.ZodEnum<{
             off: "off";
@@ -178,8 +192,8 @@ export declare const requestSchema: z.ZodDiscriminatedUnion<[z.ZodObject<{
             guard: "guard";
         }>>;
         disciplineScope: z.ZodOptional<z.ZodEnum<{
-            all: "all";
             ordinary: "ordinary";
+            all: "all";
         }>>;
         disciplineReadMemory: z.ZodOptional<z.ZodBoolean>;
         disciplineReplyStats: z.ZodOptional<z.ZodBoolean>;
@@ -229,6 +243,10 @@ export interface FileRecord {
     bytes: number;
 }
 export interface Acceptance {
+    hostFindings?: import('./loop/host-findings.ts').HostFinding[] | undefined;
+    basis?: DecisionBasis | undefined;
+    concerns?: string[] | undefined;
+    criterionResults?: import('./laya/criterion-results.ts').CriterionResult[] | undefined;
     signals?: ReviewSignal[] | undefined;
     testGuard?: TestGuardSummary | undefined;
     jobId: string;
@@ -237,7 +255,7 @@ export interface Acceptance {
     fingerprint: string;
     result: string;
     evidenceIds: string[];
-    score: number;
+    score: number | null;
     paths: string[];
     files: FileRecord[];
     manifestVersion?: 2;
@@ -258,8 +276,15 @@ export interface JobBudget {
     warned80: boolean;
 }
 export interface JobState {
+    hostDetectors: SignalMode;
+    reviewerRole: ReviewerRole;
+    testGuardVersion?: 1 | undefined;
+    baselineTree: string | null;
+    baselineUntracked: Record<string, string>;
+    baselineComplete: boolean;
     behaviorContractVersion?: 1 | undefined;
     evidenceFormat: 1 | 2;
+    reviewerSignalExclusions: string[];
     signalMode: SignalMode;
     signalGates: Record<string, number>;
     testGuard: SignalMode;
@@ -331,6 +356,7 @@ export interface Snapshot {
         error: string | null;
     };
     settings: {
+        reviewerRole: ReviewerRole;
         reviewerSignals: SignalMode;
         reviewerSignalGates: Record<string, number>;
         testGuard: SignalMode;

@@ -64,7 +64,7 @@ export declare class LongTasks extends TypertRemoteService {
     evaluate(agent: Agent, request: LayaCompletionRequest, signal: AbortSignal): Promise<LayaCompletionScore>;
     route(agent: Agent, kind: 'coding' | 'non_coding', reason: string, signal: AbortSignal): Promise<void>;
     prepare(agent: Agent, item: LayaTaskAssessment, signal: AbortSignal): Promise<Acceptance>;
-    accept(agent: Agent, prepared: Acceptance, score: number, signal: AbortSignal): Promise<void>;
+    accept(agent: Agent, prepared: Acceptance, score: number | null, signal: AbortSignal): Promise<void>;
     attempt(agent: Agent, key: string): void;
     verdict(agent: Agent, passed: boolean): void;
     completed(agent: Agent): void;

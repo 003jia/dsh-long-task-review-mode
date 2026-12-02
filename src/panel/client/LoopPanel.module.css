@@ -723,6 +723,25 @@
   color: var(--dsw-alias-label-secondary);
 }
 
+.criteria {
+  margin-block: 10px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.criteria h4 { margin: 0; font-size: inherit; font-weight: 600; }
+.criteria ol { margin: 0; padding-inline-start: 1.65em; list-style: decimal; }
+.criteria li { padding-block: 6px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.criteria li:last-child { border-bottom: 0; }
+.criterionText, .criteria li p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.criterionMeta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.criterionMeta, .criteria li p { color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.criteria li p { margin: 2px 0 0; }
+.criteria li details > summary { display: list-item; cursor: pointer; color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.criterionMeta strong[data-status="satisfied"] { color: var(--dsw-alias-state-success-primary); }
+.criterionMeta strong[data-status="unmet"] { color: var(--dsw-alias-state-error-primary); }
+
 .taskGap {
   margin: 6px 0 0;
   color: var(--dsw-alias-state-warn-label);
@@ -1086,6 +1105,7 @@
 
 .modalOverallRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
   padding: 10px 12px;
@@ -1112,8 +1132,9 @@
   margin: 0;
 }
 
-.modalItemList li {
+.modalItemList > li {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 12px;
   padding: 8px 0;

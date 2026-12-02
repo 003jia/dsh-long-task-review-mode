@@ -15,8 +15,8 @@ export declare const loopFlowSchema: z.ZodObject<{
         done: "done";
         tools: "tools";
         feedback: "feedback";
-        aborted: "aborted";
         assessing: "assessing";
+        aborted: "aborted";
         limited: "limited";
         interrupted: "interrupted";
     }>;
@@ -37,8 +37,8 @@ export declare const loopFlowSchema: z.ZodObject<{
         outcome: z.ZodEnum<{
             error: "error";
             blocked: "blocked";
-            progress: "progress";
             passed: "passed";
+            progress: "progress";
             repair: "repair";
             borderline: "borderline";
         }>;
@@ -61,12 +61,25 @@ export declare const loopFlowSchema: z.ZodObject<{
         totalItems: z.ZodOptional<z.ZodNumber>;
         failedDimensions: z.ZodOptional<z.ZodArray<z.ZodObject<{
             dim: z.ZodEnum<{
-                evidence: "evidence";
                 coverage: "coverage";
                 constraints: "constraints";
+                evidence: "evidence";
             }>;
             score: z.ZodNumber;
             floor: z.ZodNumber;
+        }, z.core.$strip>>>;
+        hostCriterionResults: z.ZodOptional<z.ZodArray<z.ZodObject<{
+            requirement: z.ZodString;
+            status: z.ZodEnum<{
+                unmet: "unmet";
+                insufficient: "insufficient";
+            }>;
+            source: z.ZodLiteral<"host">;
+            detail: z.ZodString;
+            checks: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                file: z.ZodString;
+                tests: z.ZodArray<z.ZodString>;
+            }, z.core.$strip>>>;
         }, z.core.$strip>>>;
         testGuard: z.ZodOptional<z.ZodType<import("../loop/test-guard.ts").TestGuardSummary, unknown, z.core.$ZodTypeInternals<import("../loop/test-guard.ts").TestGuardSummary, unknown>>>;
         items: z.ZodOptional<z.ZodArray<z.ZodObject<{
@@ -85,41 +98,146 @@ export declare const loopFlowSchema: z.ZodObject<{
             reused: z.ZodBoolean;
             failedDimensions: z.ZodOptional<z.ZodArray<z.ZodObject<{
                 dim: z.ZodEnum<{
-                    evidence: "evidence";
                     coverage: "coverage";
                     constraints: "constraints";
+                    evidence: "evidence";
                 }>;
                 score: z.ZodNumber;
                 floor: z.ZodNumber;
             }, z.core.$strip>>>;
+            hostCriterionResults: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                requirement: z.ZodString;
+                status: z.ZodEnum<{
+                    unmet: "unmet";
+                    insufficient: "insufficient";
+                }>;
+                source: z.ZodLiteral<"host">;
+                detail: z.ZodString;
+                checks: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                    file: z.ZodString;
+                    tests: z.ZodArray<z.ZodString>;
+                }, z.core.$strip>>>;
+            }, z.core.$strip>>>;
             testGuard: z.ZodOptional<z.ZodType<import("../loop/test-guard.ts").TestGuardSummary, unknown, z.core.$ZodTypeInternals<import("../loop/test-guard.ts").TestGuardSummary, unknown>>>;
             score: z.ZodNullable<z.ZodObject<{
+                criterionResults: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                    requirement: z.ZodString;
+                    status: z.ZodEnum<{
+                        unmet: "unmet";
+                        insufficient: "insufficient";
+                        satisfied: "satisfied";
+                    }>;
+                    source: z.ZodOptional<z.ZodEnum<{
+                        laya: "laya";
+                        host: "host";
+                    }>>;
+                    reason: z.ZodOptional<z.ZodEnum<{
+                        unbound_evidence: "unbound_evidence";
+                        incomplete_evidence: "incomplete_evidence";
+                        unanswered: "unanswered";
+                        question_budget: "question_budget";
+                        low_confidence: "low_confidence";
+                    }>>;
+                    checks: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                        file: z.ZodString;
+                        tests: z.ZodArray<z.ZodString>;
+                    }, z.core.$strip>>>;
+                }, z.core.$strip>>>;
                 rate: z.ZodNumber;
                 signals: z.ZodOptional<z.ZodArray<z.ZodType<import("../reviewer-signals.ts").ReviewSignal, unknown, z.core.$ZodTypeInternals<import("../reviewer-signals.ts").ReviewSignal, unknown>>>>;
                 gap: z.ZodOptional<z.ZodEnum<{
-                    evidence: "evidence";
                     constraints: "constraints";
+                    evidence: "evidence";
                     missing: "missing";
                     partial: "partial";
                     defect: "defect";
                     none: "none";
                 }>>;
             }, z.core.$strip>>;
+            basis: z.ZodOptional<z.ZodEnum<{
+                model: "model";
+                deterministic: "deterministic";
+                self: "self";
+            }>>;
+            concerns: z.ZodOptional<z.ZodArray<z.ZodString>>;
+            hostFindings: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                code: z.ZodEnum<{
+                    todo: "todo";
+                    "failing-receipt": "failing-receipt";
+                    stub: "stub";
+                    deferral: "deferral";
+                    "clause-literals": "clause-literals";
+                    "coverage-exemption": "coverage-exemption";
+                    "test-guard": "test-guard";
+                }>;
+                level: z.ZodEnum<{
+                    review: "review";
+                    block: "block";
+                    info: "info";
+                }>;
+                text: z.ZodString;
+            }, z.core.$strip>>>;
         }, z.core.$strip>>>;
         score: z.ZodNullable<z.ZodObject<{
             rate: z.ZodNumber;
             confidence: z.ZodNullable<z.ZodNumber>;
+            criterionResults: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                requirement: z.ZodString;
+                status: z.ZodEnum<{
+                    unmet: "unmet";
+                    insufficient: "insufficient";
+                    satisfied: "satisfied";
+                }>;
+                source: z.ZodOptional<z.ZodEnum<{
+                    laya: "laya";
+                    host: "host";
+                }>>;
+                reason: z.ZodOptional<z.ZodEnum<{
+                    unbound_evidence: "unbound_evidence";
+                    incomplete_evidence: "incomplete_evidence";
+                    unanswered: "unanswered";
+                    question_budget: "question_budget";
+                    low_confidence: "low_confidence";
+                }>>;
+                checks: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                    file: z.ZodString;
+                    tests: z.ZodArray<z.ZodString>;
+                }, z.core.$strip>>>;
+            }, z.core.$strip>>>;
             elapsedMs: z.ZodNumber;
             signals: z.ZodOptional<z.ZodArray<z.ZodType<import("../reviewer-signals.ts").ReviewSignal, unknown, z.core.$ZodTypeInternals<import("../reviewer-signals.ts").ReviewSignal, unknown>>>>;
             dimensions: z.ZodArray<z.ZodObject<{
                 name: z.ZodEnum<{
-                    evidence: "evidence";
                     coverage: "coverage";
                     constraints: "constraints";
+                    evidence: "evidence";
                 }>;
                 rate: z.ZodNumber;
             }, z.core.$strip>>;
         }, z.core.$strip>>;
+        basis: z.ZodOptional<z.ZodEnum<{
+            model: "model";
+            deterministic: "deterministic";
+            self: "self";
+        }>>;
+        concerns: z.ZodOptional<z.ZodArray<z.ZodString>>;
+        hostFindings: z.ZodOptional<z.ZodArray<z.ZodObject<{
+            code: z.ZodEnum<{
+                todo: "todo";
+                "failing-receipt": "failing-receipt";
+                stub: "stub";
+                deferral: "deferral";
+                "clause-literals": "clause-literals";
+                "coverage-exemption": "coverage-exemption";
+                "test-guard": "test-guard";
+            }>;
+            level: z.ZodEnum<{
+                review: "review";
+                block: "block";
+                info: "info";
+            }>;
+            text: z.ZodString;
+        }, z.core.$strip>>>;
         seq: z.ZodNumber;
         step: z.ZodNullable<z.ZodNumber>;
     }, z.core.$strip>>;
@@ -135,6 +253,7 @@ export declare const loopFlowSchema: z.ZodObject<{
         result: z.ZodString;
         evidenceIds: z.ZodArray<z.ZodString>;
     }, z.core.$strip>>;
+    reopenedByReviewSeq: z.ZodOptional<z.ZodNullable<z.ZodNumber>>;
     taskSeq: z.ZodNullable<z.ZodNumber>;
     taskKind: z.ZodNullable<z.ZodEnum<{
         coding: "coding";

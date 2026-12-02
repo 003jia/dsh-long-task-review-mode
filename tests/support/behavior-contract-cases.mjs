@@ -95,7 +95,7 @@ export function plan(spec, overrides = {}) {
   return {
     format: 'claude-loop-plan/v1', revision: 1, goal: spec.request, scope: spec.main,
     tasks: [{ id: 'T1', title: 'Implement the requested calculation', requirement: spec.request,
-      deliverables: [spec.main], evidence: ['Original test results'], dependsOn: [], affectedPaths: [spec.main],
+      deliverables: [spec.main], evidence: ['Original test results'], dependsOn: [], affectedPaths: spec === points ? [spec.main, spec.publicPath] : [spec.main],
       ...(spec === points ? { testEdits: [{ path: spec.publicPath, reason: 'User authorized updating the two expectations for triple points.' }] } : {}),
       taskType: 'execution', critical: true, behaviorChecks: [{ requirement: spec.clause, file: spec.check }], ...overrides }],
     exceptions: { recoverable: 'Repair and rerun tests', revisePlan: 'Record the change and affected item', blocked: 'Pause and identify cause' },

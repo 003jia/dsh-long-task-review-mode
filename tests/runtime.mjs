@@ -50,7 +50,7 @@ try{
  {id:'persistence',name:'@deepseek-ai/dsh-session-persistence-jsonl',config:{root:join(root,'sessions'),compression:'none'}},
  {id:'fs',name:'@deepseek-ai/dsh-fs-local',config:{cwd:root}}, {id:'meter',name:'@deepseek-ai/dsh-token-meter'},
  {id:'compaction',name:'@deepseek-ai/dsh-compaction-basic',config:{auto:false,summarizationProvider:'summary',summarizationModel:'no-network',maxTokens:512}},
- {id:'long-task',name:process.env.DSH_LONG_TASK_TEST_HOST??resolve(import.meta.dirname,'../lib/index.js'),config:{loop:{maxToolTurns:0}}})
+ {id:'long-task',name:process.env.DSH_LONG_TASK_TEST_HOST??resolve(import.meta.dirname,'../lib/index.js'),config:{reviewerRole:'gate',hostDetectors:'off',loop:{maxToolTurns:0}}})
  const bundle=join(root,'node_modules/@fixture/runtime');mkdirSync(bundle,{recursive:true});writeFileSync(join(bundle,'package.json'),JSON.stringify({name:'@fixture/runtime',version:'1.0.0',dsh:{bundle:{patch:'./cordis.patch.yml'}}}));writeFileSync(join(bundle,'cordis.patch.yml'),JSON.stringify([{insert:rows}]))
  writeFileSync(join(root,'package.json'),JSON.stringify({private:true,dependencies:{'@fixture/runtime':'1.0.0'},dsh:{profile:{bundles:['@fixture/runtime']}}}));writeFileSync(join(root,'cordis.patch.yml'),'[]');writeFileSync(join(root,'cordis.yml'),'[]');await mountRootInclude(ctx,join(root,'cordis.yml'),readProfilePatches('dsh',ctx.profileContext));await ctx.loader.await()
  await new Promise((done,fail)=>{const timer=setTimeout(()=>fail(Error('Long task services not ready')),5000);ctx.inject(['longTasks','claudeCompletionReviews'],()=>{clearTimeout(timer);done()})})

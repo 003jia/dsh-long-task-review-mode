@@ -22,6 +22,8 @@ export interface SkipDelta {
     command: string;
     baseline: number;
     current: number;
+    /** No job-start baseline for this command; the first observed run already reports skips. */
+    unknown?: boolean;
 }
 export interface ProtectedChange {
     path: string;
@@ -54,6 +56,13 @@ export interface TestGuardInput {
     mode: 'off' | 'observe' | 'gate';
     cwd: string;
     baselineCommit?: string | null | undefined;
+    baselineTree?: string | null | undefined;
+    baselineUntracked?: Readonly<Record<string, string>> | undefined;
+    baselineComplete?: boolean | undefined;
+    acceptedEdits?: readonly {
+        path: string;
+        hash: string | null;
+    }[] | undefined;
     since?: number | undefined;
     declaredEdits: readonly TestEditDeclaration[];
     writes: Readonly<Record<string, number>>;
@@ -78,6 +87,8 @@ export declare function normalizeRelPath(path: string): string;
 export declare function classifyProtectedPath(relPath: string): ProtectedCategory | null;
 /** Check whether a relative path is covered by a plan.md testEdits declaration. */
 export declare function matchTestEditDeclaration(relPath: string, declarations: readonly TestEditDeclaration[]): TestEditDeclaration | null;
+/** Documentation may quote directives such as `@ts-ignore` without weakening any checked code. */
+export declare function isDocumentationFile(file: string): boolean;
 /** Inspect one added line in a known file for test/type weakening patterns. */
 export declare function scanAddedLine(file: string, lineNumber: number, content: string): WeakeningHit | null;
 /** Scan a unified git diff (only `+` lines) for weakening patterns, tracking exact file and new line numbers. */

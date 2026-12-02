@@ -22,7 +22,8 @@ export type { LayaCompletionRequest,
   LayaCompletionReview,
   LayaCompletionEvaluator,
   LayaCompletionHistory } from './types.ts'
-import {completionQuestions} from '../reviewer-rubric.ts'
+import {layaCompletionQuestions} from '../reviewer-rubric.ts'
+import {COMPLETION_HEAD_TOKENS, readCriterionResults} from './criterion-results.ts'
 import {packCompletionState} from './budget.ts'
 import { PACKAGE, remoteContribution, requestSchema, settingsSchema } from './wire.ts'
 
@@ -130,15 +131,15 @@ class LayaController extends TypertRemoteService {
     const packed = packCompletionState(request, budget, this.config.completionEvidenceFloorBytes)
     // Opinion items are judged on content quality: execution receipts are neither expected nor
     // scored, so the evidence anchors describe argument substantiation instead of receipts.
-    const questions = completionQuestions(request)
+    const { questions, diagnostics } = layaCompletionQuestions(request, this.config.maxResponseCharacters)
     const started = Date.now()
     const json = await this.call(current, 'laya_predict', { state: packed.state, questions,
-      max_len: this.config.completionMaxTokens, head_max_len: 512,
+      max_len: this.config.completionMaxTokens, head_max_len: COMPLETION_HEAD_TOKENS,
     }, AbortSignal.any([signal, current.lifetime.signal]), this.config.preferences.get().timeoutMs)
     signal.throwIfAborted()
     if (this.connection !== current) throw new Error('Laya connection changed during completion review.')
     const answer = z.object({ type: z.literal('score'), score: z.number().min(0).max(4), confidence: z.number().min(0).max(1).optional() })
-    const result = z.looseObject({ answers: z.object({ completion: answer, coverage: answer, constraints: answer, evidence: answer,
+    const result = z.looseObject({ answers: z.looseObject({ completion: answer, coverage: answer, constraints: answer, evidence: answer,
       critical: z.object({ type: z.literal('choice'), choice: z.enum(['unsupported', 'satisfied']) }),
       gap: z.object({ type: z.literal('choice'), choice: z.enum(['missing', 'partial', 'evidence', 'constraints', 'defect', 'none']) }) }),
       routing: z.looseObject({ model: z.string().optional() }).optional(), device: z.string().optional(),
@@ -153,13 +154,14 @@ class LayaController extends TypertRemoteService {
         const reply = await this.call(current, 'laya_predict', {state: packed.state, questions,
           max_len: this.config.completionMaxTokens, head_max_len: 512}, deadline, this.config.signalTimeoutMs)
         return JSON.parse(reply).answers
-      }, message => this.ctx.logger.warn(message))
+      }, message => this.ctx.logger.warn(message), request.excludedSignals)
       signal.throwIfAborted()
       if (request.signals==='gate' && this.connection !== current) throw new Error('Laya connection changed during signal collection.')
       signalElapsedMs = Date.now() - began
     }
     const levels = 4
     return { rate: result.answers.completion.score / levels,
+      ...(diagnostics.entries.length ? { criterionResults: readCriterionResults(diagnostics, result.answers, packed, request.evidence, request.criterionEvidence) } : {}),
       dimensions: (['coverage', 'constraints', 'evidence'] as const).map(name => ({ name, rate: result.answers[name].score / levels })),
       confidence: result.answers.completion.confidence ?? null, model: result.routing?.model ?? null,
       device: result.device ?? null, elapsedMs, ...(signalElapsedMs === undefined ? {} : {signals, signalElapsedMs}), json, gap: result.answers.gap.choice,

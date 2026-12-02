@@ -15,6 +15,7 @@ import type {ProjectionHandle} from '@deepseek-ai/dsh-session-projection'
 import type {LayaCompletionRequest,LayaCompletionScore,LayaTaskAssessment} from './laya/types.ts'
 import type {Config} from './index.ts'
 import {type JobState,type JobDelta,type Snapshot,type Request,type Acceptance,type BudgetLimits,requestSchema,loopSettingsSchema} from './wire.ts'
+import {retainRequestedCriteria} from './loop/criterion-feedback.ts'
 import {jobSchema,readJobRecord,mergeJobRecord} from './job-record.ts'
 import type {FileDigests} from './file-digests.ts'
 import {capture,differences,hash} from './artifacts.ts'
@@ -22,10 +23,12 @@ import type {} from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import {LONG_TASK_PRESET} from './mode-preset.ts'
 import {missingGated} from './reviewer-signals.ts'
+import {retiredReviewerSignals} from './reviewer-signal-policy.ts'
 import {guardDenial} from './guard-denial.ts'
 import {captureBaselineCommit} from './loop/test-guard.ts'
+import {captureBaselineSnapshot} from './loop/baseline-snapshot.ts'
 import type {StickyController} from './loop/sticky.ts'
-const empty=():JobState=>({evidenceFormat:1,signalMode:'off',signalGates:{},testGuard:'off',baselineCommit:null,inputPerMillion:0,outputPerMillion:0,route:'pending',planConfirmed:true,planAwaitingConfirmation:false,routingReason:'',reviewEnabled:true,nonCodingMode:'direct',reviewerArbitration:false,reviewerArbitrationMargin:5,autoDelegate:false,maxDelegates:3,inputTurn:null,implementation:null,reviewer:null,resolvedReviewerModel:null,resumeRequested:false,mode:'ordinary',jobId:null,cwd:'',phase:'idle',reason:'',startedAt:0,elapsedMs:0,activeSince:0,threshold:70,inputTokens:0,outputTokens:0,usageUnknown:false,toolCalls:0,assessments:0,noProgress:0,lastProgress:'',acceptances:[],changes:[],revalidating:[],pendingCalls:[],history:[],budget:null})
+const empty=():JobState=>({hostDetectors:'off',reviewerRole:'gate',evidenceFormat:1,reviewerSignalExclusions:[],signalMode:'off',signalGates:{},testGuard:'off',baselineCommit:null,baselineTree:null,baselineUntracked:{},baselineComplete:false,inputPerMillion:0,outputPerMillion:0,route:'pending',planConfirmed:true,planAwaitingConfirmation:false,routingReason:'',reviewEnabled:true,nonCodingMode:'direct',reviewerArbitration:false,reviewerArbitrationMargin:5,autoDelegate:false,maxDelegates:3,inputTurn:null,implementation:null,reviewer:null,resolvedReviewerModel:null,resumeRequested:false,mode:'ordinary',jobId:null,cwd:'',phase:'idle',reason:'',startedAt:0,elapsedMs:0,activeSince:0,threshold:70,inputTokens:0,outputTokens:0,usageUnknown:false,toolCalls:0,assessments:0,noProgress:0,lastProgress:'',acceptances:[],changes:[],revalidating:[],pendingCalls:[],history:[],budget:null})
 const toolBudgetPause='长任务执行预算已达到上限。'
 const toolBudgetDenial='长任务预算已用尽，请调整设置后继续。'
 const pausedToolDenial=(reason:string)=>`长任务已暂停：${reason.replace(/[。.]$/u,'')}。请回复“继续”恢复，或在任务菜单结束任务。`
@@ -67,7 +70,7 @@ export class LongTasks extends TypertRemoteService {
  constructor(ctx:Context,private config:Config){super(ctx,'longTasks')}
  async* [Service.init]():AsyncGenerator<()=>void,void,void>{
   yield ()=>{this.stopped.abort();for(const dispose of this.masks.values())dispose();this.masks.clear();this.turnJobs.clear()}
-  this.jobsHandle=await this.ctx.sessionProjections.register({key:'long-task-job',stateVersion:7,stateSchema:jobSchema,init:empty,
+  this.jobsHandle=await this.ctx.sessionProjections.register({key:'long-task-job',stateVersion:9,stateSchema:jobSchema,init:empty,
    apply(state,event):JobState{
     const record=readJobRecord(event)
     if(record){const merged=mergeJobRecord(state,record);if(merged!==undefined)return merged}
@@ -187,8 +190,9 @@ export class LongTasks extends TypertRemoteService {
   const limits=this.jobLimits(job)
   if(job.inputTokens+job.outputTokens>=limits.modelTokens)return '模型 Token 预算已达到上限。'
   if(limits.cost>0){
-   if(this.config.inputPerMillion.get()<=0||this.config.outputPerMillion.get()<=0||job.usageUnknown)return '费用预算缺少有效单价或实际用量，无法继续计费核验。'
-   if((job.inputTokens*this.config.inputPerMillion.get()+job.outputTokens*this.config.outputPerMillion.get())/1000000>=limits.cost)return '按配置单价估算的费用达到预算。'
+   const inPrice=job.inputPerMillion||this.config.inputPerMillion.get(),outPrice=job.outputPerMillion||this.config.outputPerMillion.get()
+   if(inPrice<=0||outPrice<=0||job.usageUnknown)return '费用预算缺少有效单价或实际用量，无法继续计费核验。'
+   if((job.inputTokens*inPrice+job.outputTokens*outPrice)/1000000>=limits.cost)return '按配置单价估算的费用达到预算。'
   }
   return null
  }
@@ -257,9 +261,12 @@ export class LongTasks extends TypertRemoteService {
  async evaluate(agent:Agent,request:LayaCompletionRequest,signal:AbortSignal):Promise<LayaCompletionScore>{
   const job=this.state(agent.session),selection=job.reviewer
   const local = !selection || selection.backend==='laya'
-  const judged = local && job.signalMode!=='off' ? {...request,signals:job.signalMode} : request
-  const score=await this.ctx.reviewers.evaluate(selection&&job.resolvedReviewerModel?{...selection,model:job.resolvedReviewerModel}:selection,judged,signal,agent)
-  if(local && job.signalMode==='gate'){
+  const {criteria, criterionEvidence, ...base} = request
+  const judged = {...base, ...(local && criteria?.length ? {criteria, criterionEvidence} : {}),
+    ...(local && job.signalMode!=='off' ? {signals:job.signalMode,excludedSignals:job.reviewerSignalExclusions} : {})}
+  const result=await this.ctx.reviewers.evaluate(selection&&job.resolvedReviewerModel?{...selection,model:job.resolvedReviewerModel}:selection,judged,signal,agent)
+  const score=retainRequestedCriteria(result, local ? criteria : undefined)
+  if(local && job.signalMode==='gate' && (job.reviewerRole!=='advisory' || request.taskType==='opinion')){
    const missing=missingGated(request.taskType ?? 'execution',score.signals,job.signalGates)
    if(missing.length)throw new Error('Laya did not answer gated signal '+missing.join(', ')+'; no pass was recorded.')
   }
@@ -279,14 +286,14 @@ export class LongTasks extends TypertRemoteService {
   signal.throwIfAborted()
   this.update(agent.session,{...job,route:kind,routingReason:reason})
   await this.ctx.sessions.flush(agent.session)
-  if((kind==='coding'&&job.reviewEnabled)||(kind==='non_coding'&&job.nonCodingMode==='independent')){try{await this.ctx.reviewers.require(job.reviewer)}catch(error){this.pause(agent,String(error));throw error}}
+  if((kind==='coding'&&job.reviewEnabled&&job.reviewerRole!=='advisory')||(kind==='non_coding'&&job.nonCodingMode==='independent')){try{await this.ctx.reviewers.require(job.reviewer)}catch(error){this.pause(agent,String(error));throw error}}
  }
  async prepare(agent:Agent,item:LayaTaskAssessment,signal:AbortSignal):Promise<Acceptance>{
   const paths=item.affectedPaths??[]
   if(item.taskType!=='opinion'&&paths.length===0)throw new Error('执行任务必须在 plan.md 的 affectedPaths 中声明实际交付路径；文本分析可用 taskType=opinion。')
   return {jobId:this.state(agent.session).jobId!,taskId:item.id,at:Date.now(),fingerprint:item.fingerprint,result:item.result,evidenceIds:[...item.evidenceIds],score:0,paths:[...paths],manifestVersion:2,files:await capture(agent,paths,signal,2,this.manifestCache(agent.session))}
  }
- async accept(agent:Agent,prepared:Acceptance,score:number,signal:AbortSignal):Promise<void>{
+ async accept(agent:Agent,prepared:Acceptance,score:number|null,signal:AbortSignal):Promise<void>{
   const fresh=await capture(agent,prepared.paths,signal,prepared.manifestVersion,this.manifestCache(agent.session))
   if(!this.active(agent)||this.stopped.signal.aborted||this.state(agent.session).jobId!==prepared.jobId)throw new Error('评分期间任务已暂停，未发布通过结果。')
   if(differences(prepared.files,fresh).length)throw new Error('交付物在评分期间变化，结果未通过；请重新提交。')
@@ -309,14 +316,20 @@ export class LongTasks extends TypertRemoteService {
   const costUsed=inPrice>0&&outPrice>0?(job.inputTokens*inPrice+job.outputTokens*outPrice)/1000000:null
   const costPart=costUsed!==null?(limits.cost>0?` · 费用 ${costUsed.toFixed(4)}/${limits.cost} (${Math.round(costUsed/limits.cost*100)}%)`:` · 费用 ${costUsed.toFixed(4)}`):''
   const usageNote=`（Token ${totalTokens.toLocaleString('en-US')}/${limits.modelTokens.toLocaleString('en-US')}${tokenPct}${costPart}）`
-  const base=job.route==='non_coding'?(job.nonCodingMode==='direct'?'非代码任务已正常完成。':job.nonCodingMode==='selfCheck'?'非代码任务已完成主模型自检。':'非代码任务已通过独立验收。'):job.reviewEnabled?'全部任务与整体交付均已通过独立验收。':'代码任务已完成主模型自检，未进行独立验收。'
+  const accepted = [...new Map(job.acceptances.map(item => [item.taskId,item])).values()]
+  const hostApproved = accepted.filter(item=>item.basis==='deterministic')
+  const reviewed = hostApproved.filter(item=>item.concerns?.length).length
+  const hostSummary = hostApproved.length
+    ? `宿主执行的检查判定 ${hostApproved.length} 项通过${accepted.length>hostApproved.length ? `，Laya 判定 ${accepted.length-hostApproved.length} 项观点通过` : ''}${reviewed ? `；Laya 对 ${reviewed} 项提出复核意见` : ''}。`
+    : ''
+  const base=job.reviewerRole==='advisory' && job.route==='coding' && hostSummary ? hostSummary : job.route==='non_coding'?(job.nonCodingMode==='direct'?'非代码任务已正常完成。':job.nonCodingMode==='selfCheck'?'非代码任务已完成主模型自检。':'非代码任务已通过独立验收。'):job.reviewEnabled?'全部任务与整体交付均已通过独立验收。':'代码任务已完成主模型自检，未进行独立验收。'
   this.update(agent.session,{...job,phase:'done',reason:base+usageNote,elapsedMs:job.elapsedMs+Math.max(0,Date.now()-job.activeSince),activeSince:0})
  }
  async snapshot(id?:string):Promise<Snapshot>{
   const session=id?this.ctx.sessions.get(id as Session['id']):undefined,review=session?this.ctx.get('claudeCompletionReviews')?.reviewOf(session):undefined
   const job=session?this.state(session):null
   const loop=loopSettingsSchema.parse(Object.fromEntries(Object.keys(loopSettingsSchema.shape).map(key=>[key,this.config.loop[key as keyof typeof loopSettingsSchema.shape].get()??null])))
-  return {reviewer:await this.ctx.reviewers.view(),loop,job,laya:{phase:this.ctx.get('layaController')?.status().phase??'disabled',error:this.ctx.get('layaController')?.status().error??null},settings:{reviewerSignals:this.config.reviewerSignals.get(),reviewerSignalGates:this.config.reviewerSignalGates.get(),testGuard:this.config.testGuard.get(),independentReview:this.config.independentReview.get(),confirmPlan:this.config.loop.confirmPlan.get(),nonCodingMode:this.config.nonCodingMode.get(),reviewerArbitration:this.config.reviewerArbitration.get(),reviewerArbitrationMargin:this.config.reviewerArbitrationMargin.get(),autoDelegate:this.config.autoDelegate.get(),maxDelegates:this.config.maxDelegates.get(),maxModelTokens:this.config.maxModelTokens.get(),maxCost:this.config.maxCost.get(),inputPerMillion:this.config.inputPerMillion.get(),outputPerMillion:this.config.outputPerMillion.get(),threshold:this.config.loop.layaReviewThreshold.get(),noProgressLimit:this.config.noProgressLimit.get(),maxToolCalls:this.config.maxToolCalls.get(),maxAssessments:this.config.maxAssessments.get(),maxMinutes:this.config.maxMinutes.get()},planPath:review?.plan?.path??null,currentTaskId:review?.tasks.find(t=>!review.assessments[t.id]?.passed)?.id??null,tasks:review?.tasks.map(t=>({id:t.id,title:t.title,passed:review.assessments[t.id]?.passed===true}))??[]}
+  return {reviewer:await this.ctx.reviewers.view(),loop,job,laya:{phase:this.ctx.get('layaController')?.status().phase??'disabled',error:this.ctx.get('layaController')?.status().error??null},settings:{reviewerRole:this.config.reviewerRole.get(),reviewerSignals:this.config.reviewerSignals.get(),reviewerSignalGates:this.config.reviewerSignalGates.get(),testGuard:this.config.testGuard.get(),independentReview:this.config.independentReview.get(),confirmPlan:this.config.loop.confirmPlan.get(),nonCodingMode:this.config.nonCodingMode.get(),reviewerArbitration:this.config.reviewerArbitration.get(),reviewerArbitrationMargin:this.config.reviewerArbitrationMargin.get(),autoDelegate:this.config.autoDelegate.get(),maxDelegates:this.config.maxDelegates.get(),maxModelTokens:this.config.maxModelTokens.get(),maxCost:this.config.maxCost.get(),inputPerMillion:this.config.inputPerMillion.get(),outputPerMillion:this.config.outputPerMillion.get(),threshold:this.config.loop.layaReviewThreshold.get(),noProgressLimit:this.config.noProgressLimit.get(),maxToolCalls:this.config.maxToolCalls.get(),maxAssessments:this.config.maxAssessments.get(),maxMinutes:this.config.maxMinutes.get()},planPath:review?.plan?.path??null,currentTaskId:review?.tasks.find(t=>!review.assessments[t.id]?.passed)?.id??null,tasks:review?.tasks.map(t=>({id:t.id,title:t.title,passed:review.assessments[t.id]?.passed===true}))??[]}
  }
  @Remote
  /** Pause a freshly imported plan until the user confirms it. */
@@ -425,23 +438,29 @@ export class LongTasks extends TypertRemoteService {
      const jobId = randomUUID(), cwd = session.header.cwd ?? '', now = Date.now()
      const previous = feedback ? this.ctx.get('claudeCompletionReviews')?.reviewOf(session)?.plan?.document : null
      const phase = feedback && job.phase !== 'done' ? 'ended' : job.phase
-     const signalMode = this.config.reviewerSignals.get()
-     const testGuard = this.config.testGuard.get()
-     const baselineCommit = await captureBaselineCommit(cwd).catch(() => null)
+     const signalMode = this.config.reviewerSignals.get(), excludedSignals = new Set<string>(retiredReviewerSignals)
+     const testGuard = this.config.testGuard.get(), reviewer = this.ctx.reviewers.selection()
+     const [baselineCommit, baseline] = await Promise.all([
+      captureBaselineCommit(cwd).catch(() => null), captureBaselineSnapshot(cwd, feedback?.signal),
+     ])
      job = {...empty(), jobId, cwd, startedAt:now, inputTurn, evidenceFormat:2, behaviorContractVersion:1, signalMode,
-      signalGates:signalMode==='gate'?{...this.config.reviewerSignalGates.get()}:{},
-      testGuard, baselineCommit,
+      reviewerSignalExclusions:[...excludedSignals],
+      signalGates:signalMode==='gate'
+       ? Object.fromEntries(Object.entries(this.config.reviewerSignalGates.get()).filter(([name])=>!excludedSignals.has(name)))
+       : {},
+      testGuard, baselineCommit, hostDetectors:this.config.hostDetectors.get(), testGuardVersion:1, baselineTree:baseline.tree, baselineUntracked:baseline.untracked, baselineComplete:baseline.complete,
       inputPerMillion:this.config.inputPerMillion.get(), outputPerMillion:this.config.outputPerMillion.get(),
       history:job.jobId ? [...job.history,{jobId:job.jobId,phase,at:now}] : job.history,
       implementation:job.jobId ? {planPath:resolve(cwd,'.dsh','long-task',jobId,'plan.md'),
        analysisScopeHash:previous ? planScopeHash(previous) : null, kind:decision?.kind ?? 'pending', ...(decision?{feedbackId:decision.id}:{})} : null,
-      threshold:this.config.loop.layaReviewThreshold.get(),reviewer:this.ctx.reviewers.selection(),
+      threshold:this.config.loop.layaReviewThreshold.get(),reviewer:reviewer,
+      reviewerRole:reviewer.backend==='laya' ? this.config.reviewerRole.get() : 'gate',
       reviewEnabled:this.config.independentReview.get(),nonCodingMode:this.config.nonCodingMode.get(),
-      reviewerArbitration:this.config.reviewerArbitration.get(),reviewerArbitrationMargin:this.config.reviewerArbitrationMargin.get(),
+      reviewerArbitration:false,reviewerArbitrationMargin:this.config.reviewerArbitrationMargin.get(),
       autoDelegate:this.config.autoDelegate.get(),maxDelegates:this.config.maxDelegates.get(),
       planConfirmed:!this.config.loop.confirmPlan.get(),budget:{limits:this.budgetLimits(),extra:{},warned80:false}}
     }
-    if(job.route==='coding'&&job.reviewEnabled && (!feedback || job.phase!=='active'))await this.ctx.reviewers.require(job.reviewer)
+    if(job.route==='coding'&&job.reviewEnabled&&job.reviewerRole!=='advisory' && (!feedback || job.phase!=='active'))await this.ctx.reviewers.require(job.reviewer)
     if(feedback){feedback.signal.throwIfAborted();if(this.ctx.get('claudeCompletionReviews')?.reviewOf(session)?.feedback?.id!==decision?.id)throw new Error('The feedback changed during the decision.')}
     job={...job,...(request.op==='resume'||wake) && job.phase!=='idle'?{...(!feedback||job.phase!=='active'?{noProgress:0,lastProgress:''}:{}),
      planConfirmed:decision?.action==='revise'?job.planConfirmed:(job.planConfirmed || !feedback || job.planAwaitingConfirmation),planAwaitingConfirmation:false}:{},

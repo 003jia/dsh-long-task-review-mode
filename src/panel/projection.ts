@@ -1,6 +1,10 @@
+import {criterionResultSchema} from '../laya/criterion-results.ts'
+import {hostCriterionResultSchema} from '../loop/criterion-feedback.ts'
 import {signalSchema} from '../reviewer-signals.ts'
 import {testGuardSummarySchema} from '../loop/test-guard.ts'
 import {readJobRecord} from '../job-record.ts'
+import {hostFindingSchema} from '../loop/host-findings.ts'
+import {decisionBasisSchema} from '../wire.ts'
 /** Pure execution fold; streaming token deltas never republish the projection. */
 import { z } from 'zod'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
@@ -10,7 +14,9 @@ const taskFields = z.object({ id: z.string(), title: z.string(), requirement: z.
   status: z.enum(['pending', 'in_progress', 'completed']), result: z.string(), evidenceIds: z.array(z.string()) })
 const failedDimensionFields = z.object({ dim: z.enum(['coverage', 'constraints', 'evidence']), score: z.number().min(0).max(1), floor: z.number().min(0).max(1) })
 
+const decisionFields = {basis:decisionBasisSchema.optional(), concerns:z.array(z.string()).optional(), hostFindings:z.array(hostFindingSchema).optional()}
 const reviewFields = z.object({
+  ...decisionFields,
   turn: z.number().int().nonnegative(), attempt: z.number().int().nonnegative(), at: z.number().nonnegative(),
   threshold: z.number().min(0).max(100), maxRepairs: z.number().int().nonnegative(),
   outcome: z.enum(['progress', 'passed', 'repair', 'blocked', 'error', 'borderline']), error: z.string().nullable(),
@@ -18,14 +24,17 @@ const reviewFields = z.object({
   reviewer: z.enum(['laya', 'jev', 'subagent', 'primary']).optional(),
   passedItems: z.number().int().nonnegative().optional(), totalItems: z.number().int().nonnegative().optional(),
   failedDimensions: z.array(failedDimensionFields).optional(),
+  hostCriterionResults: z.array(hostCriterionResultSchema).optional(),
   testGuard: testGuardSummarySchema.optional(),
-  items: z.array(taskFields.extend({ passed: z.boolean(), reason: z.string(), reused: z.boolean(),
+  items: z.array(taskFields.extend({ ...decisionFields, passed: z.boolean(), reason: z.string(), reused: z.boolean(),
     failedDimensions: z.array(failedDimensionFields).optional(),
+    hostCriterionResults: z.array(hostCriterionResultSchema).optional(),
     testGuard: testGuardSummarySchema.optional(),
-    score: z.object({ rate: z.number().min(0).max(1), signals: z.array(signalSchema).optional(), gap: z.enum(['missing', 'partial', 'evidence', 'constraints', 'defect', 'none']).optional() }).nullable(),
+    score: z.object({ criterionResults: z.array(criterionResultSchema).optional(), rate: z.number().min(0).max(1), signals: z.array(signalSchema).optional(), gap: z.enum(['missing', 'partial', 'evidence', 'constraints', 'defect', 'none']).optional() }).nullable(),
   })).optional(),
   score: z.object({
     rate: z.number().min(0).max(1), confidence: z.number().min(0).max(1).nullable(),
+    criterionResults: z.array(criterionResultSchema).optional(),
     elapsedMs: z.number().nonnegative(), signals: z.array(signalSchema).optional(),
     dimensions: z.array(z.object({ name: z.enum(['coverage', 'constraints', 'evidence']), rate: z.number().min(0).max(1) })),
   }).nullable(),
@@ -34,7 +43,7 @@ const reviewNotice = z.object({ kind: z.literal('laya-completion-review'), revie
 const planFields = z.object({ path: z.string(), hash: z.string(), revision: z.number().int(), goal: z.string(), scope: z.string(),
   exceptions: z.object({ recoverable: z.string(), revisePlan: z.string(), blocked: z.string() }) })
 const exceptionFields = z.object({ kind: z.enum(['recoverable', 'blocked']), taskId: z.string(), summary: z.string() })
-const taskNotice = z.object({ kind: z.literal('laya-task-list'), turn: z.number().int(), tasks: z.array(taskFields),
+const taskNotice = z.object({ reopenedByOverallCheck:z.literal(true).optional(), repairAnalysis:z.string().nullable().optional(), kind: z.literal('laya-task-list'), turn: z.number().int(), tasks: z.array(taskFields),
   taskKind: z.enum(['coding', 'non_coding']).optional(), reviewMode: z.enum(['laya', 'self', 'skip']).optional(),
   plan: z.object({ path: z.string(), hash: z.string(), document: z.object({ revision: z.number().int(), goal: z.string(), scope: z.string(),
     exceptions: z.object({ recoverable: z.string(), revisePlan: z.string(), blocked: z.string() }) }) })
@@ -57,7 +66,7 @@ export const loopFlowSchema = z.object({
   omittedSteps: z.number().int().nonnegative(),
   omittedReviews: z.number().int().nonnegative(),
   reviews: z.array(reviewFields.extend({ seq: z.number().int().nonnegative(), step: z.number().int().nullable() })),
-  tasks: z.array(taskFields), taskSeq: z.number().int().nullable(),
+  tasks: z.array(taskFields), reopenedByReviewSeq:z.number().int().nullable().optional(), taskSeq: z.number().int().nullable(),
   taskKind: z.enum(['coding', 'non_coding']).nullable(), reviewMode: z.enum(['laya', 'self', 'skip']).nullable(),
   plan: planFields.nullable(), planError: z.string().nullable(), exception: exceptionFields.nullable(),
   steps: z.array(z.object({
@@ -109,13 +118,17 @@ export function foldLoopFlow(state: LoopFlow, event: SessionEvent, maxSteps: num
   if(job?.jobId&&job.jobId!==state.jobId)return {...emptyLoopFlow(),turn:state.turn,jobId:job.jobId}
   switch (event.type) {
     case 'turn/start':
-      return { ...emptyLoopFlow(), jobId:state.jobId,tasks:state.tasks,taskKind:state.taskKind,reviewMode:state.reviewMode,plan:state.plan,planError:state.planError,exception:state.exception,taskSeq:state.taskSeq,turn: event.data.turn, phase: 'input', startedAt: event.time,
+      return { ...emptyLoopFlow(), jobId:state.jobId,tasks:state.tasks,taskKind:state.taskKind,reviewMode:state.reviewMode,plan:state.plan,planError:state.planError,exception:state.exception,taskSeq:state.taskSeq,reopenedByReviewSeq:state.reopenedByReviewSeq,turn: event.data.turn, phase: 'input', startedAt: event.time,
         reviews: state.reviews, omittedReviews: state.omittedReviews }
     case 'user/message': {
       if(event.data.source.kind==='long-task-state'&&event.data.source.job.jobId!==null&&event.data.source.job.jobId!==state.jobId)return {...emptyLoopFlow(),turn:state.turn,jobId:event.data.source.job.jobId}
       if (event.surfaceOp !== 'append') return state
       const tasks = taskNotice.safeParse(event.data.source)
-      if (tasks.success && tasks.data.turn === state.turn) return { ...state, tasks: tasks.data.tasks, taskSeq: event.seq,
+      const latest = state.reviews.at(-1)
+      const reopenedByReviewSeq = tasks.success && tasks.data.reopenedByOverallCheck && latest?.stage === 'overall'
+        && latest.turn === tasks.data.turn && latest.error === tasks.data.repairAnalysis && latest.hostCriterionResults?.length
+        ? latest.seq : null
+      if (tasks.success && tasks.data.turn === state.turn) return { ...state, reopenedByReviewSeq, tasks: tasks.data.tasks, taskSeq: event.seq,
         taskKind: tasks.data.taskKind ?? state.taskKind, reviewMode: tasks.data.reviewMode ?? state.reviewMode,
         plan: tasks.data.plan === undefined ? state.plan : tasks.data.plan,
         planError: tasks.data.planError === undefined ? state.planError : tasks.data.planError,

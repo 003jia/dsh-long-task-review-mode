@@ -1,9 +1,4 @@
 node_modules/
-.pnpm-store/
-*.tsbuildinfo
-.DS_Store
-pi-claude-modes/.backups/
-
-test-results/
-tsconfig.generated.json
 *.tgz
+artifacts/
+.devin-tmp/

@@ -244,11 +244,11 @@ export async function bindBehaviorContract(fs: FileSystem, cwd: string, plan: Pl
 
 /** Re-read the selected item, or the whole contract, before and after the approved test runner. */
 export async function verifyBehaviorContract(fs: FileSystem, cwd: string, contract: FrozenBehaviorContract,
-  signal: AbortSignal, taskId?: string): Promise<Record<string, string>> {
+  signal: AbortSignal, taskId?: string, inspect?: (file: string, source: string) => Promise<void>): Promise<Record<string, string>> {
   signal.throwIfAborted()
   const tasks = taskId === undefined ? contract.tasks : contract.tasks.filter(task => task.id === taskId)
   if (!tasks.length) throw new Error('No frozen behavior contract for task ' + String(taskId) + '.')
-  const { snapshots, read } = checkReader(fs, await fs.resolve(cwd, { signal }), signal)
+  const { snapshots, read } = checkReader(fs, await fs.resolve(cwd, { signal }), signal, inspect)
   for (const check of tasks.flatMap(allChecks)) {
     const current = await read(check.file)
     if (current.sha256 !== check.sha256) throw new Error('Frozen behavior check changed after plan import. Restore the originally bound file: ' + check.file)

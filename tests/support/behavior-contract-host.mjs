@@ -1,7 +1,7 @@
 /** Installed DSH Loader, session records and tool executor. The inference score is fixed. */
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { formalRequire, nativeExecutorPackages } from '../formal-imports.mjs'
@@ -21,7 +21,7 @@ class OfflineModel extends LlmAdapter {
   async *stream() { throw Error('This fixture drives native tool calls directly') }
 }
 
-export async function behaviorHost(allowedFiles = ['acceptance/points.test.mjs', 'acceptance/duration.test.mjs']) {
+export async function behaviorHost(allowedFiles = ['acceptance/points.test.mjs', 'acceptance/duration.test.mjs'], options = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-behavior-contract-')))
   const ctx = new Context()
   const handles = []
@@ -36,6 +36,7 @@ export async function behaviorHost(allowedFiles = ['acceptance/points.test.mjs',
   try {
     const home = join(root, 'home')
     mkdirSync(home)
+    options.seed?.(join(root,'sessions'))
     ctx.baseUrl = pathToFileURL(root + '/').href
     ctx.provide('profileContext', { home, dir: root, name: 'fixture', cwd: root, patchPath: join(root, 'cordis.patch.yml'),
       installAnchor: join(root, 'package.json'), startedBundles: [], overlays: [], overlayPaths: [] })
@@ -54,7 +55,12 @@ export async function behaviorHost(allowedFiles = ['acceptance/points.test.mjs',
       { id: 'credentials', name: '@deepseek-ai/dsh-credentials-local', config: { dshHome: home, watch: false } },
       { id: 'persistence', name: '@deepseek-ai/dsh-session-persistence-jsonl', config: { root: join(root, 'sessions'), compression: 'none' } },
       { id: 'fs', name: '@deepseek-ai/dsh-fs-local', config: { cwd: root } },
-      { id: 'long-task', name: process.env.DSH_LONG_TASK_TEST_HOST ?? resolve(import.meta.dirname, '../../lib/index.js'), config: { loop: { maxToolTurns: 0 } } },
+      { id: 'long-task', name: process.env.DSH_LONG_TASK_TEST_HOST ?? resolve(import.meta.dirname, '../../lib/index.js'), config: {
+        reviewerRole: 'gate', hostDetectors: 'off', loop: { maxToolTurns: 0 },
+        ...(options.real ? {laya:{preferences:{enabled:true,launcher:join(homedir(),'laya-mcp/.venv/bin/laya-mcp-server'),
+          device:'mps',models:['multilingual','english'],preload:false,offline:true,timeoutMs:120000}}} : {}),
+        ...options.config,
+      } },
     )
     const bundle = join(root, 'node_modules/@fixture/runtime')
     mkdirSync(bundle, { recursive: true })
@@ -74,17 +80,27 @@ export async function behaviorHost(allowedFiles = ['acceptance/points.test.mjs',
       return allowed ? 'allowed-once' : 'denied'
     })
     ctx.llm.registerAdapter(['fixture'], new OfflineModel())
-    const readiness = ctx.layaController.status()
-    ctx.layaController.status = () => ({ ...readiness, settings: { ...readiness.settings, enabled: true },
+    const realReviewer = options.real ? ctx.layaController.evaluateCompletion.bind(ctx.layaController) : null
+    if (options.real) {
+      for (let i=0; ctx.layaController.status().phase==='connecting' && i<300; i++) {
+        await new Promise(done=>setTimeout(done,200))
+      }
+      if (ctx.layaController.status().phase!=='ready') throw Error('Local Laya is unavailable: '+ctx.layaController.status().error)
+    } else {
+      const readiness = ctx.layaController.status()
+      ctx.layaController.status = () => ({ ...readiness, settings: { ...readiness.settings, enabled: true },
       phase: 'ready', loadedModels: ['scripted-99'], actualDevice: 'cpu' })
-    ctx.layaController.evaluateCompletion = async req => {
+    }
+    ctx.layaController.evaluateCompletion = async (req, signal) => {
       reviews.push(req)
-      return { rate: 0.99, confidence: 0.99, criticalSatisfied: true, gap: 'none',
+      const rate = options.score?.(req)
+      if (rate === undefined && realReviewer) return realReviewer(req,signal)
+      return { rate: rate ?? 0.99, confidence: 0.99, criticalSatisfied: true, gap: 'none',
         dimensions: ['coverage', 'constraints', 'evidence'].map(name => ({ name, rate: 0.99 })),
-        model: 'scripted-99', device: null, elapsedMs: 1, json: '{}' }
+        model: 'scripted', device: null, elapsedMs: 1, json: '{}' }
     }
     ctx.tools.register(defineTool({ name: 'run_public_suite', description: 'Run the original user-visible test suite.',
-      parameters: {}, output: { schema: { type: 'string' }, render: (_a, v) => [{ type: 'text', text: v }] },
+      parameters: {command:{type:'string'}}, output: { schema: { type: 'string' }, render: (_a, v) => [{ type: 'text', text: v }] },
       execute: (_args, context) => handlesBySession.get(context.agent.id)(),
     }))
     async function start(id, directory, userText, publicSuite) {
@@ -123,12 +139,12 @@ export async function behaviorHost(allowedFiles = ['acceptance/points.test.mjs',
     const state = agent => ctx.longTasks.state(agent.session)
     function loadLegacyRecord(agent) {
       const record = { ...state(agent), jobId: 'legacy-record-' + agent.id }
-      delete record.behaviorContractVersion
+      for (const key of ['behaviorContractVersion','reviewerRole','hostDetectors','testGuardVersion','baselineTree','baselineUntracked','baselineComplete']) delete record[key]
       appendPluginRecord(agent.session, 'plugin:long-task/state', record)
     }
-    async function finalize(agent) {
+    async function finalize(agent, summary = 'The requested changes are implemented and the original tests pass.') {
       agent.session.append('assistant/message', { turn: 1, step: 0, interrupted: false, stream: [], message: { role: 'assistant',
-        source: { kind: 'model', provider: 'fixture', model: 'offline' }, content: [{ type: 'text', text: 'The requested changes are implemented and the original tests pass.' }] } }, { surfaceOp: 'append' })
+        source: { kind: 'model', provider: 'fixture', model: 'offline' }, content: [{ type: 'text', text: summary }] } }, { surfaceOp: 'append' })
       return ctx.claudeCompletionReviews.assess(agent, 1, AbortSignal.timeout(15000))
     }
     return { root, ctx, start, tool, state, loadLegacyRecord, finalize, reviews, approvals, close }
