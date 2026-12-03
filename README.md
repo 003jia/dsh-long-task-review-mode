@@ -2,7 +2,7 @@
 
 给 DeepSeek Harness 的代码会话加上一份能接着执行的计划。模型做完一项，就提交改动和测试结果。你可以看到哪项通过了、哪项要返工，也可以中途补要求，下次从原会话继续。
 
-[下载安装包](https://github.com/003jia/dsh-long-task-review-mode/releases/download/v0.8.0/deepseek-ai-dsh-long-task-0.8.0.tgz) · [动手案例](docs/examples/two-modules/README.md) · [界面导览](docs/interface.md) · [English](README.en.md)
+[下载安装包](https://github.com/003jia/dsh-long-task-review-mode/releases/download/v0.8.1/deepseek-ai-dsh-long-task-0.8.1.tgz) · [动手案例](docs/examples/two-modules/README.md) · [界面导览](docs/interface.md) · [English](README.en.md)
 
 ![DSH 长任务 0.5.0。右侧面板显示区间合并已通过、时长解析进行中，以及耗时、工具调用、Token 和评估次数。](docs/images/long-task-zh.png)
 
@@ -14,11 +14,11 @@
 
 ## 安装并开始
 
-1. 下载同一版本的[插件包](https://github.com/003jia/dsh-long-task-review-mode/releases/download/v0.8.0/deepseek-ai-dsh-long-task-0.8.0.tgz)和[校验文件](https://github.com/003jia/dsh-long-task-review-mode/releases/download/v0.8.0/SHA256SUMS)，先打开一次 DSH 以建立桌面配置。等当前任务结束后退出应用，在下载目录使用 DSH 命令行安装。
+1. 下载同一版本的[插件包](https://github.com/003jia/dsh-long-task-review-mode/releases/download/v0.8.1/deepseek-ai-dsh-long-task-0.8.1.tgz)和[校验文件](https://github.com/003jia/dsh-long-task-review-mode/releases/download/v0.8.1/SHA256SUMS)，先打开一次 DSH 以建立桌面配置。等当前任务结束后退出应用，在下载目录使用 DSH 命令行安装。
 
    ```sh
    shasum -a 256 -c SHA256SUMS
-   dsh plugin --profile desktop add "file:$(pwd)/deepseek-ai-dsh-long-task-0.8.0.tgz" --config.auto-install-peers=false
+   dsh plugin --profile desktop add "file:$(pwd)/deepseek-ai-dsh-long-task-0.8.1.tgz" --config.auto-install-peers=false
    ```
 
    macOS 上如果终端找不到 `dsh`，可先运行 `export PATH="/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin:$PATH"`。
@@ -37,7 +37,7 @@
 | 给正在做的事补个条件 | 打开顶栏箭头，选「补充需求」。新条件会参与后续逐项和整体验收。也可以直接在聊天里提出修改。 |
 | 暂停，下次接着做 | 在右栏点「暂停」。回到原会话点「继续执行」，可以看到已有验收记录和接下来要处理的项目。 |
 
-[界面截图与操作说明](docs/interface.md) · [计划格式、评审后端与并行委派](docs/workflow.md) · [下载分享图](https://github.com/003jia/dsh-long-task-review-mode/raw/main/docs/images/share-zh.png) · [发布说明](https://github.com/003jia/dsh-long-task-review-mode/releases/tag/v0.8.0) · [更新历史](CHANGELOG.md)
+[界面截图与操作说明](docs/interface.md) · [计划格式、评审后端与并行委派](docs/workflow.md) · [下载分享图](https://github.com/003jia/dsh-long-task-review-mode/raw/main/docs/images/share-zh.png) · [发布说明](https://github.com/003jia/dsh-long-task-review-mode/releases/tag/v0.8.1) · [更新历史](CHANGELOG.md)
 
 这是 DeepSeek Harness 的社区插件，采用 Apache-2.0 许可证。[许可证](LICENSE) · [第三方声明](THIRD-PARTY-NOTICES.md) · [早期 Claude Loop 项目](https://github.com/003jia/dsh-long-task-review-mode/tree/main/legacy/claude-loop-alignment)
 

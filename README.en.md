@@ -2,7 +2,7 @@
 
 Give a coding chat a plan it can resume. As the agent completes each item, it submits its changes and test evidence for review. You can see what passed, add a requirement while work is underway, and pick up where you left off in the same chat.
 
-[Download v0.8.0](https://github.com/003jia/dsh-long-task-review-mode/releases/download/v0.8.0/deepseek-ai-dsh-long-task-0.8.0.tgz) · [Try the example](docs/examples/two-modules/README.en.md) · [Interface tour](docs/interface.en.md) · [中文](README.md)
+[Download v0.8.1](https://github.com/003jia/dsh-long-task-review-mode/releases/download/v0.8.1/deepseek-ai-dsh-long-task-0.8.1.tgz) · [Try the example](docs/examples/two-modules/README.en.md) · [Interface tour](docs/interface.en.md) · [中文](README.md)
 
 ![Long Task 0.5.0. The sidebar shows range merging approved and duration parsing in progress, with time, tool calls, tokens and reviews.](docs/images/long-task-en.png)
 
@@ -14,11 +14,11 @@ A small project starts with two empty functions and twelve tests. The first func
 
 ## Install and run
 
-1. Download the [plugin](https://github.com/003jia/dsh-long-task-review-mode/releases/download/v0.8.0/deepseek-ai-dsh-long-task-0.8.0.tgz) and [checksum file](https://github.com/003jia/dsh-long-task-review-mode/releases/download/v0.8.0/SHA256SUMS). Open DSH once to initialize its desktop profile, finish any active work, then quit the app. Then run these commands from the download directory with the DSH CLI available.
+1. Download the [plugin](https://github.com/003jia/dsh-long-task-review-mode/releases/download/v0.8.1/deepseek-ai-dsh-long-task-0.8.1.tgz) and [checksum file](https://github.com/003jia/dsh-long-task-review-mode/releases/download/v0.8.1/SHA256SUMS). Open DSH once to initialize its desktop profile, finish any active work, then quit the app. Then run these commands from the download directory with the DSH CLI available.
 
    ```sh
    shasum -a 256 -c SHA256SUMS
-   dsh plugin --profile desktop add "file:$(pwd)/deepseek-ai-dsh-long-task-0.8.0.tgz" --config.auto-install-peers=false
+   dsh plugin --profile desktop add "file:$(pwd)/deepseek-ai-dsh-long-task-0.8.1.tgz" --config.auto-install-peers=false
    ```
 
    On macOS, if your shell cannot find `dsh`, run `export PATH="/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin:$PATH"` first.
@@ -37,7 +37,7 @@ A small project starts with two empty functions and twelve tests. The first func
 | Add a constraint | Open the header menu and choose **Add requirement**. Later item reviews and overall review include it. You can also request a revision in chat. |
 | Stop and return later | Click **Pause** in the sidebar. Reopen the chat and click **Continue** to resume with the existing review records. |
 
-[Tour the interface](docs/interface.en.md) · [Plans, reviewer backends and delegation](docs/workflow.en.md) · [Release notes and share image](https://github.com/003jia/dsh-long-task-review-mode/releases/tag/v0.8.0) · [Changelog](CHANGELOG.md)
+[Tour the interface](docs/interface.en.md) · [Plans, reviewer backends and delegation](docs/workflow.en.md) · [Release notes and share image](https://github.com/003jia/dsh-long-task-review-mode/releases/tag/v0.8.1) · [Changelog](CHANGELOG.md)
 
 A community plugin for DeepSeek Harness, licensed under Apache-2.0. [License](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md) · [Earlier Claude Loop project](https://github.com/003jia/dsh-long-task-review-mode/tree/main/legacy/claude-loop-alignment)
 

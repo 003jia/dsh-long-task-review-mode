@@ -23,6 +23,17 @@ const review = (seq, fields) => notice(seq,{kind:'laya-completion-review',review
   error:'frozen check failed',hostCriterionResults:[host],score:null,...fields}})
 const apply = (state, event) => loopFlowSchema.parse(foldLoopFlow(state,event,5))
 
+test('legacy loop summaries publish lossless JSON and retain an existing reopen sequence', () => {
+  const legacyState = emptyLoopFlow()
+  delete legacyState.reopenedByReviewSeq
+  const start = { type: 'turn/start', seq: 1, time: 1, data: { turn: 1 } }
+
+  const restored = apply(legacyState, start)
+  assert.deepEqual(JSON.parse(JSON.stringify(restored)), restored)
+  assert.equal(restored.reopenedByReviewSeq, null)
+  assert.equal(apply({ ...legacyState, reopenedByReviewSeq: 0 }, start).reopenedByReviewSeq, 0)
+})
+
 test('projection carries clause receipts through the specific overall reopen and expires them on later task updates', () => {
   let flow = apply(emptyLoopFlow(),{type:'turn/start',seq:1,time:1,data:{turn:1}})
   flow = apply(flow,review(2,{}))

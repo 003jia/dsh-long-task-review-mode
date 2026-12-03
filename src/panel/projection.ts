@@ -85,7 +85,8 @@ export const loopFlowSchema = z.object({
  */
 export function emptyLoopFlow(): LoopFlow {
   return { jobId:null,turn: null, phase: 'idle', reason: null, startedAt: null, endedAt: null,
-    totalSteps: 0, totalCalls: 0, failedCalls: 0, omittedSteps: 0, steps: [], omittedReviews: 0, reviews: [], tasks: [], taskSeq: null,
+    totalSteps: 0, totalCalls: 0, failedCalls: 0, omittedSteps: 0, steps: [], omittedReviews: 0, reviews: [], tasks: [],
+    reopenedByReviewSeq: null, taskSeq: null,
     taskKind: null, reviewMode: null, plan: null, planError: null, exception: null }
 }
 
@@ -118,8 +119,24 @@ export function foldLoopFlow(state: LoopFlow, event: SessionEvent, maxSteps: num
   if(job?.jobId&&job.jobId!==state.jobId)return {...emptyLoopFlow(),turn:state.turn,jobId:job.jobId}
   switch (event.type) {
     case 'turn/start':
-      return { ...emptyLoopFlow(), jobId:state.jobId,tasks:state.tasks,taskKind:state.taskKind,reviewMode:state.reviewMode,plan:state.plan,planError:state.planError,exception:state.exception,taskSeq:state.taskSeq,reopenedByReviewSeq:state.reopenedByReviewSeq,turn: event.data.turn, phase: 'input', startedAt: event.time,
-        reviews: state.reviews, omittedReviews: state.omittedReviews }
+      return {
+        ...emptyLoopFlow(),
+        jobId: state.jobId,
+        tasks: state.tasks,
+        taskKind: state.taskKind,
+        reviewMode: state.reviewMode,
+        plan: state.plan,
+        planError: state.planError,
+        exception: state.exception,
+        taskSeq: state.taskSeq,
+        // Older projection snapshots omit this field. Keep the wire value JSON-safe.
+        reopenedByReviewSeq: state.reopenedByReviewSeq ?? null,
+        turn: event.data.turn,
+        phase: 'input',
+        startedAt: event.time,
+        reviews: state.reviews,
+        omittedReviews: state.omittedReviews,
+      }
     case 'user/message': {
       if(event.data.source.kind==='long-task-state'&&event.data.source.job.jobId!==null&&event.data.source.job.jobId!==state.jobId)return {...emptyLoopFlow(),turn:state.turn,jobId:event.data.source.job.jobId}
       if (event.surfaceOp !== 'append') return state

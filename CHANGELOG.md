@@ -1,5 +1,10 @@
 # Changelog / 更新记录
 
+## 0.8.1 — 2026-12-03
+
+- 修复部分旧会话打开后从侧栏消失、输入框显示「会话不可用」的问题。进度摘要缺少复审序号时使用 `null`，已有复审序号照常保留。
+- Fix a resume failure that could remove existing chats from the sidebar. Progress summaries use `null` when an older chat lacks a review-reopen sequence and preserve recorded sequences.
+
 ## 0.8.0
 
 - For new tasks, execution items and the final delivery are accepted from host-executed checks. Laya gives advisory feedback by default and continues to decide opinion items. A new-task setting retains the Laya gate when required.
